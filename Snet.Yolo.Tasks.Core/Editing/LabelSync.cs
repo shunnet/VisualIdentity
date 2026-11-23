@@ -111,6 +111,11 @@ public static class LabelSync
 
     /// <summary>按控件身份同步类别，另一控件的同名类别不能保护或改写当前控件。</summary>
     public static LabelSyncResult Apply(IEnumerable<Models.AnnotationTask> tasks, Config.LabelingConfigModel before, Config.LabelingConfigModel after)
+        => ApplyEdits(tasks, before, after, new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal));
+
+    /// <summary>优先使用编辑器记录的原名映射。空目标表示用户已删除该标签。</summary>
+    public static LabelSyncResult ApplyEdits(IEnumerable<Models.AnnotationTask> tasks, Config.LabelingConfigModel before,
+        Config.LabelingConfigModel after, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> edits)
     {
         var maps = new Dictionary<string, (IReadOnlyDictionary<string, string>, IReadOnlySet<string>)>(StringComparer.Ordinal);
         foreach (var oldControl in before.Controls)
@@ -119,7 +124,7 @@ public static class LabelSync
             var oldConfig = new Config.LabelingConfigModel(); oldConfig.Controls.Add(oldControl);
             var newConfig = new Config.LabelingConfigModel();
             if (newControl is not null) { newConfig.Controls.Add(newControl); }
-            maps[oldControl.Name] = (DetectRenames(oldConfig, newConfig), CollectNames(newConfig));
+            maps[oldControl.Name] = (edits.TryGetValue(oldControl.Name, out var names) ? names : DetectRenames(oldConfig, newConfig), CollectNames(newConfig));
         }
         IReadOnlyDictionary<string, string> noRenames = new Dictionary<string, string>();
         IReadOnlySet<string> noNames = new HashSet<string>();
@@ -128,7 +133,7 @@ public static class LabelSync
             if (maps.TryGetValue(row.FromName ?? string.Empty, out var map)) { return map; }
             if (!string.IsNullOrEmpty(row.FromName)) { return (noRenames, noNames); }
             // 旧标注缺少 from_name 时，只能通过唯一同类型控件恢复身份，不能盲目跨控件改名。
-            var candidates = before.Controls.Where(control => string.Equals(control.Kind.ToString(), row.Type, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var candidates = before.Controls.Where(control => Config.LabelingConfigParser.GetResultType(control.Kind) == row.Type).ToArray();
             if (candidates.Length == 1) { return maps[candidates[0].Name]; }
             throw new InvalidDataException("标注缺少控件身份，无法安全同步类别，请先修复 from_name。");
         });
@@ -148,10 +153,11 @@ public static class LabelSync
             {
                 if (annotation.WasCancelled == true || annotation.Result.Count == 0) { continue; }
                 var kept = new List<Models.ResultRow>(annotation.Result.Count);
+                Dictionary<(string Parent, string Label), string>? keyPoints = null;
                 foreach (var row in annotation.Result)
                 {
                     if (row.Value is null || !LabelRowTypes.Contains(row.Type)) { kept.Add(row); continue; }
-                    var labels = ValueAccess.GetStringList(row.Value, row.Type);
+                    var (field, labels) = ProjectLabelStatistics.ReadLabels(row);
                     if (labels.Count == 0) { kept.Add(row); continue; }
 
                     var mapped = new List<string>(labels.Count);
@@ -160,6 +166,13 @@ public static class LabelSync
                     {
                         var name = renames.TryGetValue(label, out var target) ? target : label;
                         if (!validNames.Contains(name)) { continue; }                     // 标签已不存在 → 丢掉
+                        if (mapped.Count == 0 && row.Type == Models.RegionType.KeyPointLabels && row.ParentId is { Length: > 0 } parent)
+                        {
+                            keyPoints ??= new();
+                            var key = (parent, name);
+                            if (!keyPoints.TryAdd(key, label) && keyPoints[key] != label)
+                            { throw new InvalidDataException($"任务 {task.Id} 的同一目标含有两个待合并到“{name}”的关键点。请先保留需要的坐标，再合并标签。"); }
+                        }
                         if (!mapped.Contains(name, StringComparer.Ordinal)) { mapped.Add(name); }
                     }
                     if (mapped.Count == 0)
@@ -172,7 +185,7 @@ public static class LabelSync
                     {
                         renamed++;
                         taskChanged = true;
-                        ValueAccess.SetStringList(row.Value, row.Type, mapped);
+                        ValueAccess.SetStringList(row.Value, field, mapped);
                     }
                     kept.Add(row);
                 }

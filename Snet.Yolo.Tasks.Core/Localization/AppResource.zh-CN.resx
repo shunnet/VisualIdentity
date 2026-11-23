@@ -19,6 +19,9 @@
   <data name="Submit" xml:space="preserve"><value>提交</value></data>
   <data name="Update" xml:space="preserve"><value>更新</value></data>
   <data name="LabelNameDuplicate" xml:space="preserve"><value>标签名称不能重复。</value></data>
+  <data name="MergeLabels" xml:space="preserve"><value>合并标签</value></data>
+  <data name="ConfirmLabelMerge" xml:space="preserve"><value>已存在相同标签“{1}”，是否将“{0}”及其标注合并到“{1}”？</value></data>
+  <data name="LabelConfigChanged" xml:space="preserve"><value>标签配置已修改，请按最新标签重新编辑。</value></data>
   <data name="Coordinate" xml:space="preserve"><value>坐标</value></data>
   <data name="CoordHint" xml:space="preserve"><value>仅矩形框支持坐标编辑，其他形状可通过画布拖拽调整。</value></data>
   <data name="Skip" xml:space="preserve"><value>跳过</value></data>
@@ -240,6 +243,9 @@
   <data name="ProjectInfo" xml:space="preserve"><value>项目信息</value></data>
   <data name="LabelStats" xml:space="preserve"><value>标签统计</value></data>
   <data name="SearchTasks" xml:space="preserve"><value>搜索任务…</value></data>
+  <data name="FilterByLabel" xml:space="preserve"><value>按标签类别筛选</value></data>
+  <data name="AllTaskLabels" xml:space="preserve"><value>全部标签类别</value></data>
+  <data name="NoMatchingTasks" xml:space="preserve"><value>没有符合筛选条件的任务。</value></data>
   <data name="DeleteTask" xml:space="preserve"><value>删除任务</value></data>
   <data name="UpdatedAt" xml:space="preserve"><value>更新时间</value></data>
   <data name="NoLabelStats" xml:space="preserve"><value>暂无标注，开始标注任务后这里会显示标签统计。</value></data>

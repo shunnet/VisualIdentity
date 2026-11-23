@@ -48,6 +48,13 @@ public sealed class DeepReviewRepairTests
             Assert.Equal(2, loaded.Tasks.Count);
             Assert.Equal("已保存的新标注", loaded.Tasks[0].Data!["confirmed"]!.ToString());
             Assert.Equal(2, loaded.Tasks[1].Id);
+            var oldXml = loaded.LabelConfigXml;
+            var staleTask = service.CreateTaskSnapshot(loaded.Tasks[0]);
+            loaded.LabelConfigXml = oldXml + "\n<!-- labels updated -->";
+            await service.SaveProjectAsync(loaded);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: oldXml));
+            await service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: loaded.LabelConfigXml);
             var query = await projects.QueryAsync(owner, project.Id);
             Assert.True(query.GetDetails(out List<ProjectData>? rows));
             Assert.True((await projects.DeleteAggregateAsync(Assert.Single(rows!).id, owner, project.Id)).Status);

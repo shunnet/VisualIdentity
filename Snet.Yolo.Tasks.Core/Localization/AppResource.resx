@@ -19,6 +19,9 @@
   <data name="Submit" xml:space="preserve"><value>Submit</value></data>
   <data name="Update" xml:space="preserve"><value>Update</value></data>
   <data name="LabelNameDuplicate" xml:space="preserve"><value>Label names must be unique.</value></data>
+  <data name="MergeLabels" xml:space="preserve"><value>Merge labels</value></data>
+  <data name="ConfirmLabelMerge" xml:space="preserve"><value>The label “{1}” already exists. Merge “{0}” and its annotations into “{1}”?</value></data>
+  <data name="LabelConfigChanged" xml:space="preserve"><value>The label configuration has changed. Edit the latest labels and try again.</value></data>
   <data name="Coordinate" xml:space="preserve"><value>Coordinate</value></data>
   <data name="CoordHint" xml:space="preserve"><value>Coordinate editing is available for rectangle regions only.</value></data>
   <data name="Skip" xml:space="preserve"><value>Skip</value></data>
@@ -240,6 +243,9 @@
   <data name="ProjectInfo" xml:space="preserve"><value>Project info</value></data>
   <data name="LabelStats" xml:space="preserve"><value>Label stats</value></data>
   <data name="SearchTasks" xml:space="preserve"><value>Search tasks…</value></data>
+  <data name="FilterByLabel" xml:space="preserve"><value>Filter by label</value></data>
+  <data name="AllTaskLabels" xml:space="preserve"><value>All labels</value></data>
+  <data name="NoMatchingTasks" xml:space="preserve"><value>No tasks match the filters.</value></data>
   <data name="DeleteTask" xml:space="preserve"><value>Delete task</value></data>
   <data name="UpdatedAt" xml:space="preserve"><value>Updated</value></data>
   <data name="NoLabelStats" xml:space="preserve"><value>No annotations yet — start labeling tasks to see label statistics here.</value></data>

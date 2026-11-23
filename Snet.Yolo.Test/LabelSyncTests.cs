@@ -2,6 +2,11 @@
 using Snet.Yolo.Tasks.Core.Editing;
 using Snet.Yolo.Tasks.Core.Models;
 using Snet.Yolo.Tasks.Core.Serialization.Export;
+using Snet.Yolo.Tasks.Core.Training;
+using Snet.Yolo.Tasks.Core.Workspace;
+using Snet.Yolo.Tasks.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -53,6 +58,98 @@ public sealed class LabelSyncTests
         };
 
     private static IReadOnlyList<ResultRow> Rows(AnnotationTask task) => task.Annotations[0].Result;
+
+    [Fact]
+    public async Task ExplicitMerge_CombinesLegacyAndTypedLabels_AndReindexesFollowingClasses()
+    {
+        var xml = ConfigWithTwoLabels.Replace("</RectangleLabels>", "<Label value=\"木棍\" background=\"#0000FF\" /></RectangleLabels>");
+        var before = Parse(xml);
+        var newXml = xml.Replace("<Label value=\"虫茧\" background=\"#FF0000\" />", string.Empty)
+            .Replace("value=\"木棍\"", "value=\"木条\"").Replace("#0000FF", "#FEDCBA");
+        var after = Parse(newXml);
+        var legacy = Rectangle("a", "虫茧");
+        legacy.Value!.Remove(RegionType.RectangleLabels);
+        ValueAccess.SetStringList(legacy.Value, RegionType.Labels, ["虫茧"]);
+        var task = TaskWith(legacy, Rectangle("b", "烟叶", "虫茧"), Rectangle("c", "木棍"));
+        task.Data = new JsonObject { ["image"] = "test.png" };
+        var maps = new Dictionary<string, IReadOnlyDictionary<string, string>>
+        {
+            ["rect"] = new Dictionary<string, string> { ["虫茧"] = "烟叶", ["木棍"] = "木条" },
+        };
+
+        Assert.Equal(3, LabelSync.ApplyEdits([task], before, after, maps).RenamedRegions);
+        Assert.Equal(3, Rows(task).Count);
+        Assert.Equal(["烟叶"], ValueAccess.GetStringList(legacy.Value, RegionType.Labels));
+        Assert.Equal(["烟叶"], ValueAccess.GetStringList(Rows(task)[1].Value!, RegionType.RectangleLabels));
+        var exported = ExportService.YoloWithImages([task], after, _ => [1]);
+        var classes = Text(exported, "classes.txt");
+        var lines = Text(exported, "labels/1.txt");
+        Assert.Equal(new[] { "0 烟叶", "1 木条" }, classes);
+        Assert.Equal(new[] { "0", "0", "1" }, lines.Select(line => line.Split(' ')[0]));
+
+        var owner = "label-sync-" + Guid.NewGuid().ToString("N");
+        var project = new WorkspaceProject { LabelConfigXml = newXml, Tasks = [task] };
+        var (uploads, _) = WorkspaceService.GetProjectUploadLocationForOwner(owner, project.Id);
+        var dataset = Directory.CreateTempSubdirectory("label-sync-");
+        Directory.CreateDirectory(uploads);
+        var original = Path.Combine(uploads, "test.png");
+        try
+        {
+            File.WriteAllBytes(original, [1]);
+            await using var training = new TrainingService(null!, null!, NullLogger<TrainingService>.Instance);
+            var write = typeof(TrainingService).GetMethod("WriteDataset", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var yaml = (string)write.Invoke(training,
+                [owner, project, dataset.FullName, new TrainingOptions { UseVal = false }, TestContext.Current.CancellationToken, null])!;
+            Assert.Contains("names: [\"烟叶\", \"木条\"]", File.ReadAllText(yaml));
+            Assert.Equal(classes, File.ReadAllLines(Path.Combine(dataset.FullName, "classes.txt")));
+            Assert.Equal(lines, File.ReadAllLines(Path.Combine(dataset.FullName, "labels", "1.txt")));
+        }
+        finally
+        {
+            File.Delete(original);
+            Directory.Delete(uploads);
+            Directory.Delete(Path.GetDirectoryName(uploads)!);
+            dataset.Delete(recursive: true);
+        }
+
+        static string[] Text(ExportResult result, string path) =>
+            System.Text.Encoding.UTF8.GetString(Assert.Single(result.Files, file => file.Path == path).Content)
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    [Fact]
+    public void ExplicitDelete_DoesNotAssignOldRegionsToANewLabelWithTheSameName()
+    {
+        var before = Parse(ConfigWithTwoLabels);
+        var after = Parse(ConfigWithTwoLabels.Replace("#FF0000", "#FEFEFE"));
+        var task = TaskWith(Rectangle("a", "虫茧"), Rectangle("b", "烟叶"));
+        var maps = new Dictionary<string, IReadOnlyDictionary<string, string>>
+        {
+            ["rect"] = new Dictionary<string, string> { ["虫茧"] = string.Empty, ["烟叶"] = "烟叶" },
+        };
+        Assert.Equal(1, LabelSync.ApplyEdits([task], before, after, maps).RemovedRegions);
+        Assert.Equal("b", Assert.Single(Rows(task)).Id);
+    }
+
+    [Fact]
+    public void MergeOfTwoKeyPointsOnTheSameParent_ReportsConflictingCoordinates()
+    {
+        const string xml = "<View><Image name='image' value='$image'/><KeyPointLabels name='kp' toName='image'><Label value='left'/><Label value='right'/></KeyPointLabels></View>";
+        var before = Parse(xml);
+        var after = Parse(xml.Replace("<Label value='left'/>", string.Empty));
+        var task = TaskWith(Point("left", 10), Point("right", 70));
+        var maps = new Dictionary<string, IReadOnlyDictionary<string, string>>
+        {
+            ["kp"] = new Dictionary<string, string> { ["left"] = "right" },
+        };
+        Assert.Throws<InvalidDataException>(() => LabelSync.ApplyEdits([task], before, after, maps));
+
+        static ResultRow Point(string name, int x) => new()
+        {
+            Type = RegionType.KeyPointLabels, FromName = "kp", ParentId = "box",
+            Value = new JsonObject { ["x"] = x, [RegionType.KeyPointLabels] = new JsonArray(name) },
+        };
+    }
 
     [Fact]
     public void DeletedLabel_RemovesItsRegionsEverywhere()

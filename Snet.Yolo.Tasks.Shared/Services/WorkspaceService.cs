@@ -229,7 +229,8 @@ public sealed class WorkspaceService
     public string CreateTaskSnapshot(AnnotationTask task) => SerializeTask(task);
 
     /// <summary>只更新一个标注任务。翻页热路径不会再删除并重建工程的全部任务。</summary>
-    public async Task SaveTaskSnapshotAsync(string projectId, int taskIndex, long? taskId, string taskJson, CancellationToken ct = default)
+    public async Task SaveTaskSnapshotAsync(string projectId, int taskIndex, long? taskId, string taskJson,
+        CancellationToken ct = default, string? expectedLabelConfigXml = null)
     {
         var owner = await _currentUser.GetRequiredUserNameAsync();
         var key = CacheKey(owner, projectId);
@@ -237,12 +238,16 @@ public sealed class WorkspaceService
         await writeLock.WaitAsync(ct);
         try
         {
-            if (!_projectIds.TryGetValue(key, out var storageProjectId))
+            if (!_projectIds.TryGetValue(key, out var storageProjectId) || expectedLabelConfigXml is not null)
             {
                 var query = await _projects.QueryAsync(owner, projectId, ct);
                 if (!query.GetDetails(out List<ProjectData>? projects) || projects is not { Count: > 0 })
                 {
                     throw new InvalidOperationException($"Project '{projectId}' was not found.");
+                }
+                if (expectedLabelConfigXml is not null && projects[0].labelConfigXml != expectedLabelConfigXml)
+                {
+                    throw new InvalidOperationException("标签配置已修改，请重新打开标注页后再保存。");
                 }
                 storageProjectId = projects[0].id;
                 _projectIds[key] = storageProjectId;

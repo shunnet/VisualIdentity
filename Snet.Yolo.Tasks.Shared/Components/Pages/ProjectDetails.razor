@@ -2,12 +2,14 @@
 @attribute [Authorize]
 @implements IAsyncDisposable
 @using Snet.Yolo.Tasks.Services
+@using Snet.Yolo.Tasks.Core.Editing
 @using Snet.Yolo.Tasks.Core.Models
 @using Snet.Yolo.Tasks.Core.Serialization
 @using Snet.Yolo.Tasks.Core.Serialization.Export
 @using Snet.Yolo.Tasks.Core.Serialization.Import
 @using Snet.Yolo.Tasks.Core.Workspace
 @using Snet.Yolo.Server.models
+@using System.Xml.Linq
 @inject WorkspaceService Workspaces
 @inject NavigationManager Navigation
 @inject LanguageManager Language
@@ -55,7 +57,7 @@
 
 @if (_labelsEditorOpen)
 {
-  <div class="modal fade show d-block" tabindex="-1">
+  <div class="modal fade show d-block" tabindex="-1" inert="@(_labelMerge is not null)">
     <div class="modal-dialog modal-dialog-centered modal-lg">
       <div class="modal-content">
         <div class="modal-header"><h5 class="modal-title"><i class="bi bi-tags" aria-hidden="true"></i><LangText Key="EditLabels" /></h5><button type="button" class="btn-close" @onclick="ToggleLabelsEditor" aria-label="@Language.Translate("Close")"></button></div>
@@ -66,8 +68,8 @@
               <div class="ls-label-ctl-head">@ControlDisplayName(control.Kind) · @control.Name</div>
               @foreach (var labelItem in control.Labels)
               {
-                <div class="ls-label-ctl-row">
-                  <input @key="labelItem.ValueRenderKey" type="text" class="form-control form-control-sm" value="@labelItem.Value" @onchange="e => OnLabelValueChange(labelItem, e)" />
+                <div class="ls-label-ctl-row" @key="labelItem">
+                  <input @key="labelItem.ValueRenderKey" type="text" class="form-control form-control-sm" value="@labelItem.Value" @onchange="e => OnLabelValueChange(control, labelItem, e)" />
                   <input @key="labelItem.ColorRenderKey" type="color" class="ls-color-input" value="@labelItem.Color" @onchange="e => OnColorChange(labelItem, e)" />
                   <button type="button" class="btn btn-icon-sm btn-outline-danger" @onclick="() => RemoveLabel(control, labelItem)" title="@Language.Translate("Delete")" aria-label="@Language.Translate("Delete")"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </div>
@@ -76,7 +78,7 @@
             </div>
           }
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" @onclick="ToggleLabelsEditor"><i class="bi bi-x-lg"></i> @Language.Translate("Cancel")</button><button type="button" class="btn btn-primary" @onclick="SaveLabelEditsAsync"><i class="bi bi-check-lg"></i> @Language.Translate("Save")</button></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" @onclick="ToggleLabelsEditor"><i class="bi bi-x-lg"></i> @Language.Translate("Cancel")</button><button type="button" class="btn btn-primary" disabled="@(_labelMerge is not null || _savingLabelEdits)" @onclick="SaveLabelEditsAsync"><i class="bi bi-check-lg"></i> @Language.Translate("Save")</button></div>
       </div>
     </div>
   </div>
@@ -185,20 +187,32 @@ else
       }
       else
       {
-        var visibleTasks = VisibleTasks;
+        var matchingTasks = MatchingTasks();
+        var totalPages = PageCount(matchingTasks.Count);
+        _page = Math.Min(_page, totalPages);
+        var visibleTasks = TasksOnPage(matchingTasks).ToList();
         <div class="table-responsive ls-card p-0">
           <div class="ls-toolbar">
             <div class="ls-batch-controls">
-              <span class="ls-toolbar-count">@FilteredCount / @_project.Tasks.Count</span>
+              <span class="ls-toolbar-count">@matchingTasks.Count / @_project.Tasks.Count</span>
               <span class="ls-batch-count">@string.Format(Language.Translate("SelectedImageCount"), _selectedTasks.Count)</span>
-              <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_deletingTasks || FilteredCount == 0)" @onclick="SelectAllMatchingTasks">@Language.Translate("SelectAllMatchingImages")</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_deletingTasks || matchingTasks.Count == 0)" @onclick="() => SetTasksSelected(matchingTasks, true)">@Language.Translate("SelectAllMatchingImages")</button>
               @if (_selectedTasks.Count > 0) { <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@_deletingTasks" @onclick="ClearSelection">@Language.Translate("ClearImageSelection")</button> }
               <button type="button" class="btn btn-outline-danger btn-sm" disabled="@(_selectedTasks.Count == 0 || _deletingTasks)" @onclick="RequestBatchDelete"><i class="bi bi-trash" aria-hidden="true"></i> @Language.Translate("DeleteSelectedImages")</button>
             </div>
-            <div class="ls-search">
-              <i class="bi bi-search"></i>
-              <input class="form-control form-control-sm" placeholder="@Language.Translate("SearchTasks")" value="@_search" @oninput="e => { _search = e.Value?.ToString() ?? String.Empty; _page = 1; }" @onchange="() => SyncQueryAsync()" />
-              @if (!string.IsNullOrWhiteSpace(_search)) { <button type="button" class="ls-search-clear" @onclick="() => { _search = String.Empty; _page = 1; _ = SyncQueryAsync(); }"><i class="bi bi-x-lg"></i></button> }
+            <div class="ls-task-filters">
+              <select id="project-label-filter" class="form-select form-select-sm" aria-label="@Language.Translate("FilterByLabel")" @bind="_labelFilter" @bind:after="OnLabelFilterChangedAsync">
+                <option value="">@Language.Translate("AllTaskLabels")</option>
+                @foreach (var option in LabelOptions)
+                {
+                  <option value="@option.Value">@option.Value</option>
+                }
+              </select>
+              <div class="ls-search">
+                <i class="bi bi-search"></i>
+                <input class="form-control form-control-sm" placeholder="@Language.Translate("SearchTasks")" value="@_search" @oninput="e => { _search = e.Value?.ToString() ?? String.Empty; _page = 1; }" @onchange="() => SyncQueryAsync()" />
+                @if (!string.IsNullOrWhiteSpace(_search)) { <button type="button" class="ls-search-clear" @onclick="() => { _search = String.Empty; _page = 1; _ = SyncQueryAsync(); }"><i class="bi bi-x-lg"></i></button> }
+              </div>
             </div>
           </div>
           <table class="table table-hover align-middle mb-0">
@@ -211,6 +225,10 @@ else
               <th class="text-end"><span class="ls-th-label justify-content-end"><i class="bi bi-sliders" aria-hidden="true"></i><LangText Key="Actions" /></span></th>
             </tr></thead>
             <tbody>
+              @if (visibleTasks.Count == 0)
+              {
+                <tr><td colspan="6" class="text-center text-secondary py-4"><LangText Key="NoMatchingTasks" /></td></tr>
+              }
               @foreach (var task in visibleTasks)
               {
                 var taskIndex = _project.Tasks.IndexOf(task);
@@ -244,15 +262,15 @@ else
               }
             </tbody>
           </table>
-          @if (FilteredCount > PageSize)
+          @if (totalPages > 1)
           {
             <div class="ls-pager">
-              <span class="small text-secondary">@(((long)(_page - 1) * PageSize + 1).ToString())–@(Math.Min((long)_page * PageSize, FilteredCount)) / @FilteredCount</span>
+              <span class="small text-secondary">@(((long)(_page - 1) * PageSize + 1).ToString())–@(Math.Min((long)_page * PageSize, matchingTasks.Count)) / @matchingTasks.Count</span>
               <div class="d-flex gap-1 align-items-center">
                 @* 用真链接翻页：地址栏一定带上 ?page=N，刷新/分享/前进后退都能回到同一页 *@
-                <a class="btn btn-icon-sm btn-outline-secondary @(_page <= 1 ? "disabled" : null)" href="@PageHref(_page - 1)" tabindex="@(_page <= 1 ? "-1" : null)" aria-disabled="@(_page <= 1)" aria-label="@Language.Translate("PrevPage")"><i class="bi bi-chevron-left"></i></a>
-                <span class="small px-1">@_page / @TotalPages</span>
-                <a class="btn btn-icon-sm btn-outline-secondary @(_page >= TotalPages ? "disabled" : null)" href="@PageHref(_page + 1)" tabindex="@(_page >= TotalPages ? "-1" : null)" aria-disabled="@(_page >= TotalPages)" aria-label="@Language.Translate("NextPage")"><i class="bi bi-chevron-right"></i></a>
+                <a class="btn btn-icon-sm btn-outline-secondary @(_page <= 1 ? "disabled" : null)" href="@PageHref(Math.Max(1, _page - 1))" tabindex="@(_page <= 1 ? "-1" : null)" aria-disabled="@(_page <= 1)" aria-label="@Language.Translate("PrevPage")"><i class="bi bi-chevron-left"></i></a>
+                <span class="small px-1">@_page / @totalPages</span>
+                <a class="btn btn-icon-sm btn-outline-secondary @(_page >= totalPages ? "disabled" : null)" href="@PageHref(Math.Min(totalPages, _page + 1))" tabindex="@(_page >= totalPages ? "-1" : null)" aria-disabled="@(_page >= totalPages)" aria-label="@Language.Translate("NextPage")"><i class="bi bi-chevron-right"></i></a>
               </div>
             </div>
           }
@@ -395,6 +413,13 @@ else
                Message="@_deleteMessage"
                Confirmed="ConfirmDeleteAsync"
                Cancelled="CancelDelete" />
+<ConfirmDialog IsOpen="@(_labelMerge is not null)"
+               Title="@Language.Translate("MergeLabels")"
+               Message="@LabelMergeMessage"
+               ConfirmTextKey="MergeLabels"
+               ConfirmIcon="bi-union"
+               Confirmed="ConfirmLabelMerge"
+               Cancelled="CancelLabelMerge" />
 
 </div>
 
@@ -413,6 +438,9 @@ else
   [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "q")]
   public string? SearchQuery { get; set; }
 
+  [SupplyParameterFromQuery(Name = "label")]
+  public string? LabelQuery { get; set; }
+
   /// <summary>展开的类别文件夹（来自 URL 查询参数 ?folder=），刷新后仍然停在同一个文件夹。2</summary>
   [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "folder")]
   public string? FolderQuery { get; set; }
@@ -421,6 +449,9 @@ else
   private bool _loadFailed;
   private string _exportFormat = ExportFormats.YoloWithImages;
   private bool _labelsEditorOpen;
+  private bool _savingLabelEdits;
+  private string? _labelEditsSourceXml;
+  private (LabelControlEdit Control, LabelEdit Source, LabelEdit Target)? _labelMerge;
   private DeleteTarget _deleteTarget;
   private string _deleteMessage = string.Empty;
   private int _deleteTaskIndex;
@@ -502,11 +533,16 @@ else
     // 这时工程没变就不用再读一次库，避免翻页时的多余往返与闪烁。
     _page = PageQuery > 0 ? PageQuery : 1;
     _search = SearchQuery ?? string.Empty;
-    if (string.Equals(_loadedProjectId, ProjectId, StringComparison.Ordinal) && _project is not null) { return; }
+    _labelFilter = LabelQuery ?? string.Empty;
+    _lastSyncedUrl = Navigation.Uri;
+    if (string.Equals(_loadedProjectId, ProjectId, StringComparison.Ordinal) && _project is not null) { ValidateLabelFilter(); return; }
+    _labelsEditorOpen = false;
+    _labelMerge = null;
     _selectedTasks.Clear();
     if (_deleteTarget == DeleteTarget.Batch) { CancelDelete(); }
     _project = await Workspaces.GetProjectAsync(ProjectId, ProjectKind.Yolo);
     _loadedProjectId = ProjectId;
+    ValidateLabelFilter();
     if (_project is not null) { (_projectUploadDirectory, _) = await Workspaces.GetProjectUploadLocationAsync(_project.Id); }
     if (_project is null) { _loadFailed = true; }
     await LoadFolders();
@@ -563,7 +599,7 @@ else
   private void WarmUpVisibleTaskPreviews()
   {
     if (_project is null || string.IsNullOrWhiteSpace(_projectUploadDirectory)) { return; }
-    var paths = VisibleTasks
+    var paths = TasksOnPage(MatchingTasks())
       .Select(task => TaskImage(task))
       .Where(url => !string.IsNullOrWhiteSpace(url))
       .Select(url => Path.Combine(_projectUploadDirectory, Path.GetFileName(url!)))
@@ -593,11 +629,12 @@ else
 
   /* ── 工作台：概览 / 表格 / 检查器 ── */
   private string _search = String.Empty;
+  private string _labelFilter = string.Empty;
 
   /// <summary>某一页的地址（分页用真链接，刷新/分享都能回到同一页）。</summary>
   private string PageHref(int page)
-    => Snet.Yolo.Tasks.Services.ListStateUrl.BuildList(Navigation.BaseUri, "project/" + Uri.EscapeDataString(ProjectId),
-        Math.Clamp(page, 1, Math.Max(1, TotalPages)), _search, _openClass?.Name);
+    => ListStateUrl.Build(Navigation.BaseUri, "project/" + Uri.EscapeDataString(ProjectId),
+        ("page", ListStateUrl.Page(page)), ("q", _search), ("folder", _openClass?.Name), ("label", _labelFilter));
 
   /// <summary>
   /// 把当前搜索词/展开的文件夹写回地址栏（刷新后可恢复）。
@@ -605,7 +642,7 @@ else
   /// </summary>
   private async Task SyncQueryAsync()
   {
-    var url = Snet.Yolo.Tasks.Services.ListStateUrl.BuildList(Navigation.BaseUri, "project/" + Uri.EscapeDataString(ProjectId), _page, _search, _openClass?.Name);
+    var url = PageHref(_page);
     if (string.Equals(_lastSyncedUrl, url, StringComparison.Ordinal)) { return; }
     _lastSyncedUrl = url;
     try { await Js.InvokeVoidAsync("snetReplaceUrl", url); }
@@ -617,21 +654,27 @@ else
   private string? _loadedProjectId;
   /// <summary>最近一次写进地址栏的地址，避免重复写入。</summary>
   private string? _lastSyncedUrl;
-  private int FilteredCount => _project is null ? 0 : _project.Tasks.Count(t => string.IsNullOrWhiteSpace(_search) || MatchSearch(t, _search));
-  private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredCount / (double)PageSize));
-  private List<AnnotationTask> VisibleTasks
+  private async Task OnLabelFilterChangedAsync()
   {
-    get
-    {
-      if (_page > TotalPages) { _page = TotalPages; }
-      var filtered = _project is null
-          ? new List<AnnotationTask>()
-          : _project.Tasks.Where(t => string.IsNullOrWhiteSpace(_search) || MatchSearch(t, _search)).ToList();
-      // 倒序：最近导入的图片排在最前面（task.Id 就是导入序号），方便刚传完就看到新数据
-      filtered = filtered.OrderByDescending(task => task.Id ?? 0).ToList();
-      return filtered.Skip((_page - 1) * PageSize).Take(PageSize).ToList();
-    }
+    _page = 1;
+    await SyncQueryAsync();
   }
+  private void ValidateLabelFilter()
+  {
+    if (_labelFilter.Length > 0 && !LabelOptions.Any(option => option.Value == _labelFilter)) { _labelFilter = string.Empty; }
+  }
+  private IReadOnlyList<AnnotationTask> MatchingTasks()
+  {
+    if (_project is null) { return []; }
+    var query = _search.Trim();
+    if (query.Length == 0 && _labelFilter.Length == 0) { return _project.Tasks; }
+    return _project.Tasks.Where(task =>
+      (query.Length == 0 || MatchSearch(task, query)) &&
+      (_labelFilter.Length == 0 || ProjectLabelStatistics.HasLabel(task, _labelFilter))).ToList();
+  }
+  private static int PageCount(int count) => Math.Max(1, (int)Math.Ceiling(count / (double)PageSize));
+  private IEnumerable<AnnotationTask> TasksOnPage(IEnumerable<AnnotationTask> tasks)
+    => tasks.OrderByDescending(task => task.Id ?? 0).Skip((_page - 1) * PageSize).Take(PageSize);
   private bool MatchSearch(AnnotationTask t, string q)
     => (TaskHeadline(t) + " " + (TaskImage(t) ?? "")).Contains(q, StringComparison.OrdinalIgnoreCase);
   private int LabeledCount => _project?.Tasks.Count(t => RegionCount(t) > 0) ?? 0;
@@ -713,10 +756,6 @@ else
   {
     foreach (var task in tasks) { SetTaskSelected(task, selected); }
   }
-  private void SelectAllMatchingTasks()
-  {
-    if (_project is not null) { SetTasksSelected(_project.Tasks.Where(task => string.IsNullOrWhiteSpace(_search) || MatchSearch(task, _search)), true); }
-  }
   private void ClearSelection() => _selectedTasks.Clear();
   private void RequestBatchDelete()
   {
@@ -736,7 +775,7 @@ else
       var count = await Workspaces.DeleteTasksAsync(project, selected);
       if (!ReferenceEquals(_project, project)) { return; }
       _selectedTasks.Clear();
-      _page = Math.Min(_page, TotalPages);
+      _page = Math.Min(_page, PageCount(MatchingTasks().Count));
       await LoadFolders();
       if (folderName is not null) { _openClass = _classFolders.FirstOrDefault(folder => folder.Name == folderName); }
       // 翻页由导航更新地址，之前搜索时缓存的地址可能与当前地址不同，删除后必须重新写入。
@@ -920,23 +959,34 @@ else
   /// <summary>浏览器直接下载受保护的数据集，不通过 JS 互操作传输文件内容。</summary>
   private string ExportUrl => "/api/projects/" + Uri.EscapeDataString(ProjectId) + "/export?format=" + Uri.EscapeDataString(_exportFormat);
 
-  private void ToggleLabelsEditor() { _labelsEditorOpen = !_labelsEditorOpen; if (_labelsEditorOpen) { LoadLabelEdits(); } }
+  private void ToggleLabelsEditor()
+  {
+    if (_savingLabelEdits) { return; }
+    _labelMerge = null;
+    _labelsEditorOpen = !_labelsEditorOpen;
+    if (_labelsEditorOpen) { LoadLabelEdits(); }
+  }
   private void LoadLabelEdits()
   {
     _labelEdits.Clear();
-    if (_project is null) { return; }
-    var config = Snet.Yolo.Tasks.Core.Config.LabelingConfigParser.Parse(_project.LabelConfigXml);
+    _labelEditsSourceXml = _project?.LabelConfigXml;
+    if (_labelEditsSourceXml is null) { return; }
+    var config = Snet.Yolo.Tasks.Core.Config.LabelingConfigParser.Parse(_labelEditsSourceXml);
     foreach (var control in config.Controls.Where(c => c.Kind is Snet.Yolo.Tasks.Core.Config.ControlTagKind.RectangleLabels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.PolygonLabels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.KeyPointLabels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.EllipseLabels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.BrushLabels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Choices or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Labels or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Taxonomy or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Rating or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Relation))
     {
       _labelEdits.Add(new LabelControlEdit
       {
-        ControlName = control.TagName + " (" + control.Name + ")",
+        TagName = control.TagName,
         Name = control.Name,
-        ToName = control.ToName,
         Kind = control.Kind,
+        OptionTag = control.Choices.Count > 0 || (control.Labels.Count == 0 &&
+          control.Kind is Snet.Yolo.Tasks.Core.Config.ControlTagKind.Choices or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Taxonomy or
+          Snet.Yolo.Tasks.Core.Config.ControlTagKind.Rating or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Relation) ? "Choice" : "Label",
         Labels = (control.Choices.Count > 0
-        ? control.Choices.Select(c => new LabelEdit { Value = c.Value, Color = ResolveHex(c.Background) })
-        : control.Labels.Select(l => new LabelEdit { Value = l.Value, Color = ResolveHex(l.Background) })).ToList(),
+          ? control.Choices.Select(c => (c.Value, c.Background))
+          : control.Labels.Select(l => (l.Value, l.Background)))
+          .Select((option, index) => new LabelEdit { Value = option.Value, Color = ResolveHex(option.Background),
+            OriginalIndex = index, SourceNames = [option.Value] }).ToList(),
       });
     }
     EnsureUniqueLabelColors();
@@ -987,14 +1037,33 @@ else
       case DeleteTarget.Label: if (labelControl is not null && label is not null) { labelControl.Labels.Remove(label); } break;
     }
   }
-  private void OnLabelValueChange(LabelEdit label, Microsoft.AspNetCore.Components.ChangeEventArgs args)
+  private void OnLabelValueChange(LabelControlEdit control, LabelEdit label, ChangeEventArgs args)
   {
-    var control = _labelEdits.FirstOrDefault(c => c.Labels.Contains(label));
-    if (control is null) { return; }
-    var newValue = args.Value?.ToString() ?? string.Empty;
-    var isDup = !string.IsNullOrWhiteSpace(newValue) && control.Labels.Any(l => l != label && string.Equals(l.Value.Trim(), newValue.Trim(), StringComparison.OrdinalIgnoreCase));
-    if (isDup) { label.ValueRenderKey = new object(); Toast.ShowWarning(Language.Translate("LabelNameDuplicate")); return; }
+    if (_labelMerge is not null || !control.Labels.Contains(label)) { return; }
+    var newValue = args.Value?.ToString()?.Trim() ?? string.Empty;
+    var target = newValue.Length == 0 ? null : control.Labels.FirstOrDefault(candidate => candidate != label &&
+        string.Equals(candidate.Value.Trim(), newValue, StringComparison.OrdinalIgnoreCase));
+    if (target is not null) { _labelMerge = (control, label, target); return; }
     label.Value = newValue;
+  }
+
+  private string LabelMergeMessage => _labelMerge is { } merge
+    ? string.Format(Language.Translate("ConfirmLabelMerge"), merge.Source.Value, merge.Target.Value) : string.Empty;
+
+  private void CancelLabelMerge()
+  {
+    if (_labelMerge is { } merge) { merge.Source.ValueRenderKey = new object(); }
+    _labelMerge = null;
+  }
+
+  private void ConfirmLabelMerge()
+  {
+    if (_labelMerge is { } merge)
+    {
+      merge.Target.SourceNames.AddRange(merge.Source.SourceNames);
+      merge.Control.Labels.Remove(merge.Source);
+    }
+    _labelMerge = null;
   }
   /// <summary>应用用户选择的标签颜色，并阻止不同标签使用同一种颜色。</summary>
   private void OnColorChange(LabelEdit label, Microsoft.AspNetCore.Components.ChangeEventArgs args)
@@ -1012,36 +1081,54 @@ else
 
   private async Task SaveLabelEditsAsync()
   {
-    if (_project is null) { return; }
+    if (_project is null || _labelEditsSourceXml is null || _labelMerge is not null || _savingLabelEdits) { return; }
+    if (_project.LabelConfigXml != _labelEditsSourceXml)
+    {
+      Toast.ShowError(Language.Translate("LabelConfigChanged"));
+      LoadLabelEdits();
+      return;
+    }
     EnsureUniqueLabelColors();
     foreach (var edit in _labelEdits)
     {
       var dup = edit.Labels.Where(l => !string.IsNullOrWhiteSpace(l.Value)).GroupBy(l => l.Value.Trim(), StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1);
       if (dup) { Toast.ShowError(Language.Translate("LabelNameDuplicate")); return; }
     }
-    var config = Snet.Yolo.Tasks.Core.Config.LabelingConfigParser.Parse(_project.LabelConfigXml);
-    var imageObject = config.Objects.FirstOrDefault(obj => obj.Kind == Snet.Yolo.Tasks.Core.Config.ObjectTagKind.Image);
-    var root = new System.Xml.Linq.XElement("View");
-    if (!string.IsNullOrWhiteSpace(config.YoloTask)) { root.SetAttributeValue("yoloTask", config.YoloTask); }
-    root.Add(new System.Xml.Linq.XElement("Image",
-      new System.Xml.Linq.XAttribute("name", imageObject?.Name ?? "image"),
-      new System.Xml.Linq.XAttribute("value", imageObject?.ValueField ?? "$image")));
+    var document = XDocument.Parse(_labelEditsSourceXml);
+    var maps = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
     foreach (var edit in _labelEdits)
     {
-      var tag = TagNameFor(edit.Kind);
-      var controlElement = new System.Xml.Linq.XElement(tag,
-        new System.Xml.Linq.XAttribute("name", edit.Name),
-        new System.Xml.Linq.XAttribute("toName", edit.ToName ?? "image"));
+      var controlElement = document.Descendants().First(node => node.Name.LocalName == edit.TagName && ReadAttribute(node, "name")?.Value == edit.Name);
+      var oldOptions = controlElement.Elements().Where(node => node.Name.LocalName == edit.OptionTag).ToArray();
+      var map = new Dictionary<string, string>(StringComparer.Ordinal);
+      foreach (var option in oldOptions)
+      {
+        if (ReadAttribute(option, "value") is { } value) { map[value.Value] = string.Empty; }
+      }
+      var retained = new HashSet<int>();
       foreach (var label in edit.Labels.Where(l => !string.IsNullOrWhiteSpace(l.Value)))
       {
-        var optTag = edit.Kind is Snet.Yolo.Tasks.Core.Config.ControlTagKind.Choices or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Taxonomy or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Rating or Snet.Yolo.Tasks.Core.Config.ControlTagKind.Relation ? "Choice" : "Label";
-        controlElement.Add(new System.Xml.Linq.XElement(optTag,
-          new System.Xml.Linq.XAttribute("value", label.Value.Trim()),
-          new System.Xml.Linq.XAttribute("background", label.Color)));
+        var value = label.Value.Trim();
+        foreach (var name in label.SourceNames) { map[name] = value; }
+        if (label.OriginalIndex is int index)
+        {
+          retained.Add(index);
+          var option = oldOptions[index];
+          option.SetAttributeValue(ReadAttribute(option, "value")?.Name ?? "value", value);
+          option.SetAttributeValue(ReadAttribute(option, "background")?.Name ?? "background", label.Color);
+        }
+        else
+        {
+          controlElement.Add(new XElement(edit.OptionTag, new XAttribute("value", value), new XAttribute("background", label.Color)));
+        }
       }
-      root.Add(controlElement);
+      for (var index = 0; index < oldOptions.Length; index++)
+      {
+        if (!retained.Contains(index)) { oldOptions[index].Remove(); }
+      }
+      maps.Add(edit.Name, map);
     }
-    var xml = new System.Xml.Linq.XDocument(root).ToString();
+    var xml = document.ToString();
     var parsed = Snet.Yolo.Tasks.Core.Config.LabelingConfigParser.Parse(xml);
     var validation = Snet.Yolo.Tasks.Core.Config.ConfigValidator.Validate(parsed);
     if (!validation.IsValid) { Toast.ShowError(Language.Translate("ConfigErrors")); return; }
@@ -1053,12 +1140,24 @@ else
     // 否则标注页还会画出这些框、统计还在计数，只有导出时被静默丢掉，三处口径不一致。
     var previous = Snet.Yolo.Tasks.Core.Config.LabelingConfigParser.Parse(_project.LabelConfigXml);
     Snet.Yolo.Tasks.Core.Editing.LabelSyncResult sync;
-    try { sync = Snet.Yolo.Tasks.Core.Editing.LabelSync.Apply(_project.Tasks, previous, parsed); }
+    try { sync = LabelSync.ApplyEdits(_project.Tasks, previous, parsed, maps); }
     catch (InvalidDataException error) { Toast.ShowError(error.Message); await ReloadUploadedDataAsync(); return; }
 
     _project.LabelConfigXml = xml;
-    if (!await TrySaveProjectAsync()) { return; }
+    _savingLabelEdits = true;
+    try { if (!await TrySaveProjectAsync()) { return; } }
+    finally { _savingLabelEdits = false; }
     _labelsEditorOpen = false;
+    if (maps.Values.Any(map => map.TryGetValue(_labelFilter, out var value) && value != _labelFilter))
+    {
+      var previousFilter = _labelFilter;
+      ValidateLabelFilter();
+      if (_labelFilter.Length == 0)
+      {
+        _labelFilter = maps.Values.Select(map => map.GetValueOrDefault(previousFilter)).FirstOrDefault(value => !string.IsNullOrEmpty(value)) ?? string.Empty;
+      }
+      await OnLabelFilterChangedAsync();
+    }
     if (sync.Changed)
     {
         Toast.ShowSuccess(string.Format(System.Globalization.CultureInfo.CurrentCulture, Language.Translate("LabelSyncDone"),
@@ -1095,20 +1194,8 @@ else
     Snet.Yolo.Tasks.Core.Config.ControlTagKind.Choices => "ToolRectangle",
     _ => "Labels",
   });
-  private static string TagNameFor(Snet.Yolo.Tasks.Core.Config.ControlTagKind kind) => kind switch
-  {
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.RectangleLabels => "RectangleLabels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.PolygonLabels => "PolygonLabels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.KeyPointLabels => "KeyPointLabels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.EllipseLabels => "EllipseLabels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.BrushLabels => "BrushLabels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.Choices => "Choices",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.Labels => "Labels",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.Taxonomy => "Taxonomy",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.Rating => "Rating",
-    Snet.Yolo.Tasks.Core.Config.ControlTagKind.Relation => "Relation",
-    _ => "RectangleLabels",
-  };
+  private static XAttribute? ReadAttribute(XElement element, string name)
+    => element.Attributes().FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
   /// <summary>修复缺失或重复的标签颜色，确保整个项目中一个标签对应一种颜色。</summary>
   private void EnsureUniqueLabelColors()
   {
@@ -1141,12 +1228,10 @@ else
   /// <summary>标签编辑器中的一个控制标签。</summary>
   public sealed class LabelControlEdit
   {
-    /// <summary>用于界面显示的控制名称。</summary>
-    public string ControlName { get; set; } = string.Empty;
+    public string TagName { get; set; } = string.Empty;
+    public string OptionTag { get; set; } = "Label";
     /// <summary>配置中的控制名称。</summary>
     public string Name { get; set; } = string.Empty;
-    /// <summary>控制绑定的对象名称。</summary>
-    public string? ToName { get; set; }
     /// <summary>控制标签类型。</summary>
     public Snet.Yolo.Tasks.Core.Config.ControlTagKind Kind { get; set; }
     /// <summary>控制下的标签集合。</summary>
@@ -1156,6 +1241,8 @@ else
   /// <summary>标签编辑器中的标签名称与颜色。</summary>
   public sealed class LabelEdit
   {
+    public int? OriginalIndex { get; init; }
+    public List<string> SourceNames { get; init; } = [];
     /// <summary>标签值。</summary>
     public string Value { get; set; } = string.Empty;
 

@@ -923,16 +923,16 @@ public partial class Editor : ComponentBase, IAsyncDisposable
         var snapshot = Workspaces.CreateTaskSnapshot(task);
         lock (_saveQueueLock)
         {
-            _saveQueue = PersistTaskAfterAsync(_saveQueue, projectId, taskIndex, taskId, snapshot);
+            _saveQueue = PersistTaskAfterAsync(_saveQueue, projectId, taskIndex, taskId, snapshot, _project.LabelConfigXml);
         }
     }
 
-    private async Task PersistTaskAfterAsync(Task previous, string projectId, int taskIndex, long? taskId, string snapshot)
+    private async Task PersistTaskAfterAsync(Task previous, string projectId, int taskIndex, long? taskId, string snapshot, string labelConfigXml)
     {
         try { await previous; } catch { /* 后续保存仍应继续 */ }
         try
         {
-            await Workspaces.SaveTaskSnapshotAsync(projectId, taskIndex, taskId, snapshot);
+            await Workspaces.SaveTaskSnapshotAsync(projectId, taskIndex, taskId, snapshot, expectedLabelConfigXml: labelConfigXml);
             _saveError = null;
         }
         catch (Exception error) { _saveError = error; }

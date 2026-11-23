@@ -1764,6 +1764,9 @@ html[data-bs-theme="dark"] .ls-refined-page :is(.ls-card, .ls-info-card, .ls-val
 .ls-refined-page .table tbody td { padding-block: .85rem; border-color: var(--ls-border); }
 .ls-refined-page .ls-toolbar { min-height: 58px; padding: .7rem .85rem; background: var(--ls-surface-2); }
 .ls-refined-page .ls-search { min-width: min(280px, 100%); }
+.ls-task-filters { display: grid; grid-template-columns: minmax(0, 10rem) minmax(0, 1fr); gap: .65rem; width: min(100%, 28rem); min-width: 0; margin-left: auto; }
+.ls-task-filters .form-select { padding-inline-end: 2rem; background: var(--bs-form-select-bg-img) no-repeat right .7rem center / 16px 12px var(--ls-surface-2); }
+.ls-refined-page .ls-task-filters .ls-search { min-width: 0; width: 100%; }
 .ls-refined-page .ls-state, .ls-refined-page .ls-role { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
 .ls-refined-page .modal-content { border-color: var(--ls-border); background: var(--ls-surface-2); box-shadow: var(--ls-shadow-modal); }
 .ls-refined-page .modal-header, .ls-refined-page .modal-footer { border-color: var(--ls-border); }
@@ -1988,7 +1991,7 @@ html[data-bs-theme="dark"] .ls-refined-page :is(.ls-card, .ls-info-card, .ls-val
   .ls-refined-page .table { min-width: 720px; }
   .ls-refined-page .ls-toolbar { align-items: stretch; }
   .ls-project-detail-page .ls-toolbar { flex-wrap: wrap; }
-  .ls-project-detail-page .ls-toolbar .ls-search { flex: 1 0 100%; }
+  .ls-task-filters { flex: 1 0 100%; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .ls-refined-page .ls-search { width: 100%; min-width: 0; }
   .ls-project-detail-page .ls-detail-side, .ls-training-page .ls-train-side { grid-template-columns: 1fr; }
   .ls-validation-page { min-height: auto; }

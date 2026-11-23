@@ -38,6 +38,10 @@ public sealed class ProjectLabelStatisticsTests
         Assert.Equal(1, counts["缺陷C"]);
         Assert.Equal(1, counts["旧格式"]);
         Assert.DoesNotContain("不计入", counts.Keys);
+        Assert.True(ProjectLabelStatistics.HasLabel(task, "旧格式"));
+        Assert.True(ProjectLabelStatistics.HasLabel(task, "缺陷B"));
+        Assert.False(ProjectLabelStatistics.HasLabel(task, "不计入"));
+        Assert.False(ProjectLabelStatistics.HasLabel(task, "缺陷"));
     }
 
     /// <summary>创建一条使用指定标签字段的结果行。</summary>
