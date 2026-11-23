@@ -25,6 +25,32 @@
   // 刷新后就能恢复到同一处。比 NavigationManager.NavigateTo 更可靠 —— 后者在
   // InteractiveServer + 增强导航下不一定改到地址栏。
   window.snetReplaceUrl = function (url) {
-    try { window.history.replaceState(null, "", url); } catch (err) { /* 地址栏不影响功能 */ }
+    try { window.history.replaceState(window.history.state, "", url); } catch (err) { /* 地址栏不影响功能 */ }
   };
+
+  const projectLabelKey = projectId => "snet.project.label." + projectId;
+  window.snetReadProjectLabelFilter = function (projectId) {
+    const address = new URL(window.location.href);
+    if (address.searchParams.has("label")) { return address.searchParams.get("label"); }
+    try { return localStorage.getItem(projectLabelKey(projectId)); }
+    catch { return null; }
+  };
+  window.snetStoreProjectLabelFilter = function (projectId, value) {
+    try {
+      if (value) { localStorage.setItem(projectLabelKey(projectId), value); }
+      else { localStorage.removeItem(projectLabelKey(projectId)); }
+    } catch { /* 浏览器存储不可用时仍可用地址栏恢复。 */ }
+  };
+
+  // 在服务器收到 Blazor change 事件之前保存，立即刷新也能恢复这次选择。
+  document.addEventListener("change", event => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || select.id !== "project-label-filter" || !select.dataset.projectId) { return; }
+    const address = new URL(window.location.href);
+    address.searchParams.delete("page");
+    if (select.value) { address.searchParams.set("label", select.value); }
+    else { address.searchParams.delete("label"); }
+    window.snetStoreProjectLabelFilter(select.dataset.projectId, select.value);
+    window.snetReplaceUrl(address);
+  }, true);
 })();

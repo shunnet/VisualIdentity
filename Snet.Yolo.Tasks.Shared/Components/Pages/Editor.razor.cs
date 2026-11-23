@@ -43,6 +43,9 @@ public partial class Editor : ComponentBase, IAsyncDisposable
 
     [Parameter] public string ProjectId { get; set; } = string.Empty;
     [Parameter] public int TaskIndex { get; set; }
+    [SupplyParameterFromQuery(Name = "page")] public int ReturnPage { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] public string? ReturnSearch { get; set; }
+    [SupplyParameterFromQuery(Name = "label")] public string? ReturnLabel { get; set; }
 
     /// <summary>当前任务下标（电路内切换用，初始来自路由参数）。</summary>
     private int _currentIndex;
@@ -968,7 +971,8 @@ public partial class Editor : ComponentBase, IAsyncDisposable
             QueueCurrentTaskSave();
             await FlushSaveQueueAsync(reportSuccess: false);
         }
-        Navigation.NavigateTo($"/project/{ProjectId}", forceLoad: false);
+        Navigation.NavigateTo(ListStateUrl.BuildList(Navigation.BaseUri, "project/" + Uri.EscapeDataString(ProjectId),
+            ReturnPage, ReturnSearch, ReturnLabel, "label"));
     }
 
     private async Task AfterEditAsync()

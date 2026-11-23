@@ -201,7 +201,7 @@ else
               <button type="button" class="btn btn-outline-danger btn-sm" disabled="@(_selectedTasks.Count == 0 || _deletingTasks)" @onclick="RequestBatchDelete"><i class="bi bi-trash" aria-hidden="true"></i> @Language.Translate("DeleteSelectedImages")</button>
             </div>
             <div class="ls-task-filters">
-              <select id="project-label-filter" class="form-select form-select-sm" aria-label="@Language.Translate("FilterByLabel")" @bind="_labelFilter" @bind:after="OnLabelFilterChangedAsync">
+              <select id="project-label-filter" data-project-id="@ProjectId" class="form-select form-select-sm" aria-label="@Language.Translate("FilterByLabel")" @bind="_labelFilter" @bind:after="OnLabelFilterChangedAsync">
                 <option value="">@Language.Translate("AllTaskLabels")</option>
                 @foreach (var option in LabelOptions)
                 {
@@ -534,6 +534,8 @@ else
     _page = PageQuery > 0 ? PageQuery : 1;
     _search = SearchQuery ?? string.Empty;
     _labelFilter = LabelQuery ?? string.Empty;
+    _labelFilterRevision++;
+    _restoreLabelFilter = LabelQuery is null;
     _lastSyncedUrl = Navigation.Uri;
     if (string.Equals(_loadedProjectId, ProjectId, StringComparison.Ordinal) && _project is not null) { ValidateLabelFilter(); return; }
     _labelsEditorOpen = false;
@@ -559,6 +561,7 @@ else
   /// <summary>大图弹窗渲染完成后挂上缩放/拖动交互（与验证页查看器共用 val-draw.js 的实现）。</summary>
   protected override async Task OnAfterRenderAsync(bool firstRender)
   {
+    await RestoreProjectLabelFilterAsync();
     if (_viewer is not null && !_viewerAttached)
     {
       try
@@ -624,12 +627,37 @@ else
     => YoloTaskPresentation.Parse(_project?.LabelConfigXml) == YoloTaskType.Classify;
   private void BackToProjects() => Navigation.NavigateTo("/projects");
   /// <summary>打开当前 YOLO 工程的模型训练页。</summary>
-  private void OpenModelTraining() => Navigation.NavigateTo(TrainingReturnNavigation.WithSource("/train/" + Uri.EscapeDataString(ProjectId), Navigation.Uri));
-  private void OpenTaskAsync(int taskIndex) => Navigation.NavigateTo($"/labeling/{ProjectId}/{taskIndex}");
+  private void OpenModelTraining() => Navigation.NavigateTo(TrainingReturnNavigation.WithSource("/train/" + Uri.EscapeDataString(ProjectId), PageHref(_page)));
+  private void OpenTaskAsync(int taskIndex)
+    => Navigation.NavigateTo(ListStateUrl.BuildList(Navigation.BaseUri, $"labeling/{Uri.EscapeDataString(ProjectId)}/{taskIndex}",
+      _page, _search, _labelFilter, "label"));
 
   /* ── 工作台：概览 / 表格 / 检查器 ── */
   private string _search = String.Empty;
   private string _labelFilter = string.Empty;
+  private bool _restoreLabelFilter;
+  private int _labelFilterRevision;
+
+  /// <summary>没有类别查询参数时，恢复当前浏览器上次为本工程保存的类别。</summary>
+  private async Task RestoreProjectLabelFilterAsync()
+  {
+    if (!_restoreLabelFilter || _project?.Id != ProjectId || IsClassify) { return; }
+    _restoreLabelFilter = false;
+    var projectId = ProjectId;
+    var revision = _labelFilterRevision;
+    try
+    {
+      var saved = await Js.InvokeAsync<string?>("snetReadProjectLabelFilter", projectId);
+      if (_disposed || projectId != ProjectId || revision != _labelFilterRevision || LabelQuery is not null || string.IsNullOrEmpty(saved)) { return; }
+      _labelFilter = saved;
+      ValidateLabelFilter();
+      if (_labelFilter.Length == 0) { return; }
+      _page = Math.Min(_page, PageCount(MatchingTasks().Count));
+      await SyncQueryAsync();
+      StateHasChanged();
+    }
+    catch (JSDisconnectedException) { }
+  }
 
   /// <summary>某一页的地址（分页用真链接，刷新/分享都能回到同一页）。</summary>
   private string PageHref(int page)
@@ -640,12 +668,16 @@ else
   /// 把当前搜索词/展开的文件夹写回地址栏（刷新后可恢复）。
   /// 只改地址栏、不触发 Blazor 导航：翻页由真实链接负责，这里再导航一次会打断交互。
   /// </summary>
-  private async Task SyncQueryAsync()
+  private async Task SyncQueryAsync(bool rememberLabel = false)
   {
     var url = PageHref(_page);
-    if (string.Equals(_lastSyncedUrl, url, StringComparison.Ordinal)) { return; }
-    _lastSyncedUrl = url;
-    try { await Js.InvokeVoidAsync("snetReplaceUrl", url); }
+    try
+    {
+      if (rememberLabel) { await Js.InvokeVoidAsync("snetStoreProjectLabelFilter", ProjectId, _labelFilter); }
+      if (string.Equals(_lastSyncedUrl, url, StringComparison.Ordinal)) { return; }
+      _lastSyncedUrl = url;
+      await Js.InvokeVoidAsync("snetReplaceUrl", url);
+    }
     catch (Microsoft.JSInterop.JSDisconnectedException) { }
   }
   private const int PageSize = 20;
@@ -656,6 +688,8 @@ else
   private string? _lastSyncedUrl;
   private async Task OnLabelFilterChangedAsync()
   {
+    _labelFilterRevision++;
+    _restoreLabelFilter = false;
     _page = 1;
     await SyncQueryAsync();
   }
@@ -1156,7 +1190,9 @@ else
       {
         _labelFilter = maps.Values.Select(map => map.GetValueOrDefault(previousFilter)).FirstOrDefault(value => !string.IsNullOrEmpty(value)) ?? string.Empty;
       }
-      await OnLabelFilterChangedAsync();
+      _labelFilterRevision++;
+      _page = 1;
+      await SyncQueryAsync(rememberLabel: true);
     }
     if (sync.Changed)
     {
