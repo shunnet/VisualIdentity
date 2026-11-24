@@ -1,4 +1,4 @@
-using Microsoft.ML.OnnxRuntime;
+﻿using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SkiaSharp;
 
@@ -47,8 +47,13 @@ public sealed partial class SamOnnxRuntime
         }
         return new SamImageContext
         {
-            Installed = installed, ModelKind = SamModelKind.Sam3, GpuId = gpuId,
-            Width = originalWidth, Height = originalHeight, WorkWidth = Sam3InputSize, WorkHeight = Sam3InputSize,
+            Installed = installed,
+            ModelKind = SamModelKind.Sam3,
+            GpuId = gpuId,
+            Width = originalWidth,
+            Height = originalHeight,
+            WorkWidth = Sam3InputSize,
+            WorkHeight = Sam3InputSize,
             HighRes0 = output.First(o => o.Name == Sam3Features[0]).AsTensor<float>().ToArray(),
             HighRes1 = output.First(o => o.Name == Sam3Features[1]).AsTensor<float>().ToArray(),
             Embedding = output.First(o => o.Name == Sam3Features[2]).AsTensor<float>().ToArray()

@@ -3,6 +3,11 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
+using Snet.Yolo.Server.yolo.Configuration;
+using Snet.Yolo.Server.yolo.Enums;
+using Snet.Yolo.Server.yolo.Exceptions;
+using Snet.Yolo.Server.yolo.Extensions;
+using Snet.Yolo.Server.yolo.Models;
 using System.Buffers;
 using System.ComponentModel;
 using System.Data;
@@ -10,11 +15,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Snet.Yolo.Server.yolo.Configuration;
-using Snet.Yolo.Server.yolo.Enums;
-using Snet.Yolo.Server.yolo.Exceptions;
-using Snet.Yolo.Server.yolo.Extensions;
-using Snet.Yolo.Server.yolo.Models;
 namespace Snet.Yolo.Server.yolo.Video.Services
 {
     internal class FFmpegService : IDisposable

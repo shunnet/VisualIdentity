@@ -112,10 +112,16 @@ public sealed class AnomalibHeatmapAndResizeTests
         }
         var input = new AnomalibInputContract
         {
-            Name = "image", Width = 96, Height = 80, Layout = layout, ColorSpace = colorSpace,
-            Interpolation = AnomalibInterpolation.BilinearAntialias, ValueRange = AnomalibValueRange.ZeroToOne,
+            Name = "image",
+            Width = 96,
+            Height = 80,
+            Layout = layout,
+            ColorSpace = colorSpace,
+            Interpolation = AnomalibInterpolation.BilinearAntialias,
+            ValueRange = AnomalibValueRange.ZeroToOne,
             NormalizationEmbedded = embedded,
-            Mean = embedded ? null : [0.485f, 0.456f, 0.406f], Std = embedded ? null : [0.229f, 0.224f, 0.225f],
+            Mean = embedded ? null : [0.485f, 0.456f, 0.406f],
+            Std = embedded ? null : [0.229f, 0.224f, 0.225f],
         };
 
         var single = AnomalibAntialiasResizer.CreateInput(source, input, 1);
@@ -150,8 +156,14 @@ public sealed class AnomalibHeatmapAndResizeTests
         }
         var input = new AnomalibInputContract
         {
-            Name = "image", Width = 64, Height = 48, Layout = AnomalibTensorLayout.Nchw, ColorSpace = AnomalibColorSpace.Rgb,
-            Interpolation = AnomalibInterpolation.BilinearAntialias, ValueRange = AnomalibValueRange.ZeroToOne, NormalizationEmbedded = true,
+            Name = "image",
+            Width = 64,
+            Height = 48,
+            Layout = AnomalibTensorLayout.Nchw,
+            ColorSpace = AnomalibColorSpace.Rgb,
+            Interpolation = AnomalibInterpolation.BilinearAntialias,
+            ValueRange = AnomalibValueRange.ZeroToOne,
+            NormalizationEmbedded = true,
         };
 
         var fast = AnomalibAntialiasResizer.CreateInput(opaque, input, 1);
@@ -167,8 +179,14 @@ public sealed class AnomalibHeatmapAndResizeTests
         source.Erase(new SKColor(10, 20, 30));
         var input = new AnomalibInputContract
         {
-            Name = "image", Width = 4, Height = 4, Layout = AnomalibTensorLayout.Nchw, ColorSpace = AnomalibColorSpace.Rgb,
-            Interpolation = AnomalibInterpolation.BilinearAntialias, ValueRange = AnomalibValueRange.ZeroToOne, NormalizationEmbedded = true,
+            Name = "image",
+            Width = 4,
+            Height = 4,
+            Layout = AnomalibTensorLayout.Nchw,
+            ColorSpace = AnomalibColorSpace.Rgb,
+            Interpolation = AnomalibInterpolation.BilinearAntialias,
+            ValueRange = AnomalibValueRange.ZeroToOne,
+            NormalizationEmbedded = true,
         };
 
         var tensor = AnomalibAntialiasResizer.CreateInput(source, input, 64);

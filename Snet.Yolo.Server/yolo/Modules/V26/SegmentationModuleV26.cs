@@ -3,9 +3,6 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Buffers;
-using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics.X86;
 using Snet.Yolo.Server.yolo.Configuration;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Enums;
@@ -14,6 +11,9 @@ using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Server.yolo.Modules.Interfaces;
 using Snet.Yolo.Server.yolo.Modules.V8;
 using Snet.Yolo.Server.yolo.Utils;
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 namespace Snet.Yolo.Server.yolo.Modules.V26
 {
     internal class SegmentationModuleV26 : ISegmentationModule

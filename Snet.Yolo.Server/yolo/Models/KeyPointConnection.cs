@@ -2,9 +2,6 @@
 // SPDX-FileCopyrightText: 2025 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using SkiaSharp;
-using Snet.Yolo.Server.yolo.Configuration;
-
 namespace Snet.Yolo.Server.yolo.Models
 {
     /// <summary>

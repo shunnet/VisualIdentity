@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Tasks.Services;
@@ -45,7 +45,9 @@ public sealed class ValidationPreferencesTests
     public void YoloName_UsesRegistrationTimeAndHidesStorageSuffix(string file, string? custom, string expected)
         => Assert.Equal(expected, ValidationModelDisplayName.ForYolo(new OnnxData
         {
-            name = file, validationName = custom, createTime = new DateTime(2026, 11, 19, 12, 34, 56),
+            name = file,
+            validationName = custom,
+            createTime = new DateTime(2026, 11, 19, 12, 34, 56),
         }));
 
     /// <summary>历史上传记录中的公共范围按真实目标恢复，模型 A 和模型 B 得到不同的进度键。</summary>

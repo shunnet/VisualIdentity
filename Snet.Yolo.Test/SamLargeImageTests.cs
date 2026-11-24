@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 using Snet.Yolo.Server.sam;
 using Snet.Yolo.Tasks.Core.Editing;
 using Snet.Yolo.Tasks.Core.Models;
@@ -87,10 +87,10 @@ public sealed class SamLargeImageTests
             canvas.DrawRect(0, 768, 3072, 768, paint);
         }
         using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-        byte[] exif = [69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,6,0,0,0,0,0,0,0];
+        byte[] exif = [69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
         var jpeg = encoded.ToArray();
         using var stream = new MemoryStream();
-        stream.Write(jpeg.AsSpan(0, 2)); stream.Write([255,225,0,34]); stream.Write(exif); stream.Write(jpeg.AsSpan(2));
+        stream.Write(jpeg.AsSpan(0, 2)); stream.Write([255, 225, 0, 34]); stream.Write(exif); stream.Write(jpeg.AsSpan(2));
         using var data = SKData.CreateCopy(stream.ToArray()); using var codec = SKCodec.Create(data);
         using var working = SamOnnxRuntime.DecodeImage(codec);
         Assert.Equal(SKEncodedOrigin.RightTop, codec.EncodedOrigin);
@@ -124,7 +124,7 @@ public sealed class SamLargeImageTests
     [InlineData(2, 2)]
     public void CompactMask_SamplingMatchesOriginalMask(int width, int height)
     {
-        byte[] mask = [255,255,255,255,0,255,255,255,255];
+        byte[] mask = [255, 255, 255, 255, 0, 255, 255, 255, 255];
         var result = SamMaskGeometry.Create(mask, 3, 3, width, height, 0, 0, .9f, TestContext.Current.CancellationToken);
         Assert.Equal(9, result.WorkingMask.Length);
         for (var y = 0; y < height; y++) for (var x = 0; x < width; x++)
@@ -141,10 +141,10 @@ public sealed class SamLargeImageTests
     [InlineData(2, 1)]
     public void ScaledRle_UsesExactNearestNeighborPixels(int width, int height)
     {
-        byte[] source = [0,255,0,255,255,0];
+        byte[] source = [0, 255, 0, 255, 255, 0];
         byte[] expected = width == 7
-            ? [0,0,0,255,255,0,0, 0,0,0,255,255,0,0, 0,0,0,255,255,0,0, 255,255,255,255,255,0,0, 255,255,255,255,255,0,0]
-            : [0,255];
+            ? [0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0]
+            : [0, 255];
         var encoded = RleCodec.EncodeScaled(source, 3, 2, width, height);
         Assert.Equal(expected, RleCodec.Decode(encoded, width * height));
         Assert.Equal(RleCodec.Encode(expected), encoded);
@@ -177,7 +177,7 @@ public sealed class SamLargeImageTests
     {
         const string config = "<View><Image name='image' value='$image'/><BrushLabels name='brush' toName='image'><Label value='object'/></BrushLabels></View>";
         var task = new AnnotationTask(); var session = new LabelingSession(config, task); session.SetImageOriginalSize(11, 7);
-        byte[] mask = [255,255,255,255,0,255,255,255,255];
+        byte[] mask = [255, 255, 255, 255, 0, 255, 255, 255, 255];
         var result = SamMaskGeometry.Create(mask, 3, 3, 11, 7, 0, 0, .9f, TestContext.Current.CancellationToken);
         var row = session.AddFilledBrushMask(result.WorkingMask.Span, result.MaskWidth, result.MaskHeight, result.PointsX, result.PointsY, result.PreviewDataUrl, "object");
         var rle = row.Value!["rle"]!.AsArray().Select(n => (byte)n!.GetValue<int>()).ToArray();

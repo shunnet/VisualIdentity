@@ -1,4 +1,4 @@
-using Snet.Yolo.Server.models;
+﻿using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.Anomalib;
 using Snet.Yolo.Tasks.Core.Training;
 
@@ -107,8 +107,13 @@ public sealed class TrainingEnvironmentResetOperation(string owner, string proje
         if (kind == ProjectKind.Anomalib) { return AnomalibEnvironmentPlanner.Create(root, launcher, os, channel).Steps; }
         var plan = TrainEnvironmentPlanner.Plan(new TrainingEnvSnapshot
         {
-            Os = os, HasPython = true, HasVenv = true, PythonCmd = launcher.Executable,
-            PythonArguments = launcher.PrefixArguments, Gpu = gpu, VenvPath = Path.Combine(root, "train", "yolo", ".env"),
+            Os = os,
+            HasPython = true,
+            HasVenv = true,
+            PythonCmd = launcher.Executable,
+            PythonArguments = launcher.PrefixArguments,
+            Gpu = gpu,
+            VenvPath = Path.Combine(root, "train", "yolo", ".env"),
         });
         return plan.Steps.Select(step => step.Kind == SetupStepKind.PipInstallTorch
             ? step with { Command = TrainEnvironmentPlanner.TorchInstallCommand(os, plan.UseGpu, channel, plan.VenvPython, latestCompatible: true)! }

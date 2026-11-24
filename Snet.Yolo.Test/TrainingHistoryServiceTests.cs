@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.History;
@@ -51,8 +51,14 @@ public sealed class TrainingHistoryServiceTests : IDisposable
     private static TrainingRunRecord Record(ProjectKind kind, string id, string runDirectory, string modelPath = "")
         => new()
         {
-            Id = id, ProjectId = Project, Kind = kind, Status = TrainingRunStatus.Complete, Algorithm = "yolo26n.pt",
-            RunDirectory = runDirectory, ModelPath = modelPath, ModelBytes = modelPath.Length == 0 ? 0 : 3,
+            Id = id,
+            ProjectId = Project,
+            Kind = kind,
+            Status = TrainingRunStatus.Complete,
+            Algorithm = "yolo26n.pt",
+            RunDirectory = runDirectory,
+            ModelPath = modelPath,
+            ModelBytes = modelPath.Length == 0 ? 0 : 3,
         };
 
     /// <summary>记录里的输出目录写成 "runs/"（解析后就是 runs 目录本身）时必须拒绝，其他训练不受影响。</summary>

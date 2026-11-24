@@ -1,7 +1,7 @@
 ﻿using Snet.Utility;
 using Snet.Yolo.Server.models.@enum;
-using System.ComponentModel;
 using Snet.Yolo.Server.yolo.Models.Interfaces;
+using System.ComponentModel;
 
 namespace Snet.Yolo.Server.models.data
 {

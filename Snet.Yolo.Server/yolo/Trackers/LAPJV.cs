@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2025-2026 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using System.Buffers;
 using Snet.Yolo.Server.yolo.Exceptions;
+using System.Buffers;
 namespace Snet.Yolo.Server.yolo.Trackers
 {
     /// <summary>

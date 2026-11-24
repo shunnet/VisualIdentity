@@ -13,10 +13,16 @@ public sealed class TrainingHistoryAnalyzerTests
     private static TrainingRunRecord Yolo(string id, TrainingRunStatus status, double? score, int minutes, bool hasModel = true, bool validated = false)
         => new()
         {
-            Id = id, ProjectId = "p", Kind = ProjectKind.Yolo, Status = status,
-            StartedAt = Start.AddMinutes(minutes), FinishedAt = Start.AddMinutes(minutes + 10),
-            PrimaryScore = score, PrimaryMetric = "mAP50-95",
-            ModelPath = hasModel ? "runs/" + id + "/weights/best.pt" : string.Empty, ModelBytes = hasModel ? 1000 : 0,
+            Id = id,
+            ProjectId = "p",
+            Kind = ProjectKind.Yolo,
+            Status = status,
+            StartedAt = Start.AddMinutes(minutes),
+            FinishedAt = Start.AddMinutes(minutes + 10),
+            PrimaryScore = score,
+            PrimaryMetric = "mAP50-95",
+            ModelPath = hasModel ? "runs/" + id + "/weights/best.pt" : string.Empty,
+            ModelBytes = hasModel ? 1000 : 0,
             Yolo = new YoloRunDetails { UsedValidationSet = validated },
         };
 
@@ -24,12 +30,22 @@ public sealed class TrainingHistoryAnalyzerTests
     private static TrainingRunRecord Anomalib(string id, TrainingRunStatus status, int normal, int falsePositives, int total, int passed, double? auroc, int minutes)
         => new()
         {
-            Id = id, ProjectId = "p", Kind = ProjectKind.Anomalib, Status = status,
-            StartedAt = Start.AddMinutes(minutes), FinishedAt = Start.AddMinutes(minutes + 5),
-            ModelPath = id + "/artifacts/model.onnx", ModelBytes = 2000,
+            Id = id,
+            ProjectId = "p",
+            Kind = ProjectKind.Anomalib,
+            Status = status,
+            StartedAt = Start.AddMinutes(minutes),
+            FinishedAt = Start.AddMinutes(minutes + 5),
+            ModelPath = id + "/artifacts/model.onnx",
+            ModelBytes = 2000,
             Anomalib = new AnomalibRunDetails
             {
-                ExportSucceeded = true, NormalSamples = normal, FalsePositives = falsePositives, TotalSamples = total, PassedSamples = passed, BestPixelAuroc = auroc,
+                ExportSucceeded = true,
+                NormalSamples = normal,
+                FalsePositives = falsePositives,
+                TotalSamples = total,
+                PassedSamples = passed,
+                BestPixelAuroc = auroc,
             },
         };
 

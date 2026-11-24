@@ -1,7 +1,7 @@
+﻿using Snet.Yolo.Server.sam;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using Snet.Yolo.Server.sam;
 using Xunit;
 
 namespace Snet.Yolo.Test;

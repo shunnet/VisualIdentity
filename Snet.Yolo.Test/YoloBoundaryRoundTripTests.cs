@@ -1,11 +1,11 @@
+﻿using Snet.Yolo.Tasks.Core.Config;
+using Snet.Yolo.Tasks.Core.Models;
+using Snet.Yolo.Tasks.Core.Serialization.Export;
+using Snet.Yolo.Tasks.Core.Serialization.Import;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
-using Snet.Yolo.Tasks.Core.Config;
-using Snet.Yolo.Tasks.Core.Models;
-using Snet.Yolo.Tasks.Core.Serialization.Export;
-using Snet.Yolo.Tasks.Core.Serialization.Import;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -124,7 +124,9 @@ public sealed class YoloBoundaryRoundTripTests
     /// <summary>构造贴左边缘的有效原始框。</summary>
     private static AnnotationTask Task(double width) => new()
     {
-        Id = 106, Data = new() { ["image"] = "original.png" }, Annotations = [new() { Result = [new() { Type = RegionType.RectangleLabels,
+        Id = 106,
+        Data = new() { ["image"] = "original.png" },
+        Annotations = [new() { Result = [new() { Type = RegionType.RectangleLabels,
             Value = new JsonObject { ["x"] = 0d, ["y"] = 20d, ["width"] = width, ["height"] = 10d, ["rectanglelabels"] = new JsonArray("part") } }] }],
     };
 }

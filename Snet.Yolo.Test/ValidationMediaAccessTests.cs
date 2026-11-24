@@ -1,16 +1,16 @@
-using System.Net;
-using System.Net.WebSockets;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Authentication.Cookies;
+﻿using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
 using Snet.Yolo.Server;
-using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Server.anomalib;
-using Snet.Yolo.Tasks.Services;
+using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Tasks.Components;
+using Snet.Yolo.Tasks.Services;
+using System.Net;
+using System.Net.WebSockets;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Snet.Yolo.Test;

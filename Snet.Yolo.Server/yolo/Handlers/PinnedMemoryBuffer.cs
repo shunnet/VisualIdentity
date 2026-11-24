@@ -3,8 +3,8 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Runtime.InteropServices;
 using Snet.Yolo.Server.yolo.Exceptions;
+using System.Runtime.InteropServices;
 namespace Snet.Yolo.Server.yolo.Handlers
 {
     /// <summary>Owns a pinned pixel buffer and Skia drawing surface used for preprocessing.</summary>

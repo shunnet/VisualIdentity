@@ -1,11 +1,11 @@
-using System.Collections.Concurrent;
-using System.Text.Json;
-using Microsoft.Net.Http.Headers;
+﻿using Microsoft.Net.Http.Headers;
 using Snet.Yolo.Server;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Server.models;
 using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Tasks.Core.Serialization.Export;
+using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace Snet.Yolo.Tasks.Services;
 

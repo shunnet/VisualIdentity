@@ -1,7 +1,7 @@
-using System.Text.Json;
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Core.Anomalib;
 using Snet.Yolo.Tasks.Services;
+using System.Text.Json;
 
 namespace Snet.Yolo.Test;
 

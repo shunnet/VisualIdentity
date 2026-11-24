@@ -1,7 +1,7 @@
-using System.Reflection;
-using Snet.Yolo.Tasks.Components.Pages;
+﻿using Snet.Yolo.Tasks.Components.Pages;
 using Snet.Yolo.Tasks.Core.Config;
 using Snet.Yolo.Tasks.Core.Workspace;
+using System.Reflection;
 using Xunit;
 
 namespace Snet.Yolo.Test;

@@ -36,7 +36,10 @@ public sealed class AnomalibPipelineMemoryTests
         // 读原始字节再按 UTF-8 解码：Windows 上 Python 的 stdin 默认用控制台代码页（如 GBK），会把中文注释读坏。
         var start = new ProcessStartInfo(python, "-I -c \"import ast,sys; ast.parse(sys.stdin.buffer.read().decode('utf-8'), 'anomalib_pipeline.py')\"")
         {
-            RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
         };
         using var process = Process.Start(start)!;
         await process.StandardInput.BaseStream.WriteAsync(new System.Text.UTF8Encoding(false).GetBytes(AnomalibPythonPipeline.Source), TestContext.Current.CancellationToken);

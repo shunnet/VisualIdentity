@@ -1,7 +1,7 @@
-using Microsoft.ML.OnnxRuntime;
-using SessionOptions = Microsoft.ML.OnnxRuntime.SessionOptions;
+﻿using Microsoft.ML.OnnxRuntime;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Server.inference;
+using SessionOptions = Microsoft.ML.OnnxRuntime.SessionOptions;
 
 namespace Snet.Yolo.Api.Services;
 

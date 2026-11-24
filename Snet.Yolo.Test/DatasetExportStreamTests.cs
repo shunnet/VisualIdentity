@@ -1,8 +1,8 @@
-using System.IO.Compression;
-using System.Text.Json.Nodes;
-using Snet.Yolo.Tasks.Core.Config;
+﻿using Snet.Yolo.Tasks.Core.Config;
 using Snet.Yolo.Tasks.Core.Models;
 using Snet.Yolo.Tasks.Core.Serialization.Export;
+using System.IO.Compression;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Snet.Yolo.Test;

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -68,7 +68,8 @@ public sealed class PersistentUploadService
         } : "准备导入…";
         return new UploadJob(job.Intent.ValidationScopeKey, job.Intent.Kind, phase, job.Error ?? status,
             job.Files.Length, job.Offsets.Where((offset, index) => offset == job.Files[index].Size).Count(),
-            total == 0 ? 0 : (int)(received * 100d / total), job.Error, job.UpdatedAt) { TransferStage = job.State == "uploading" ? job.SourcePhase : null };
+            total == 0 ? 0 : (int)(received * 100d / total), job.Error, job.UpdatedAt)
+        { TransferStage = job.State == "uploading" ? job.SourcePhase : null };
     }
 
     /// <summary>记录客户端的真实来源阶段，避免本地准备被显示为上传 0%。</summary>

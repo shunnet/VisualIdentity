@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>第一阶段支持的 Anomalib 训练模型。</summary>
 public enum AnomalibModelKind
 {

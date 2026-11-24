@@ -15,7 +15,9 @@ public sealed class YoloDatasetProfileTests
     private static ResultRow Rectangle(double width, double height, double originalWidth, double originalHeight)
         => new()
         {
-            Type = RegionType.RectangleLabels, OriginalWidth = originalWidth, OriginalHeight = originalHeight,
+            Type = RegionType.RectangleLabels,
+            OriginalWidth = originalWidth,
+            OriginalHeight = originalHeight,
             Value = new JsonObject { ["x"] = 10, ["y"] = 10, ["width"] = width, ["height"] = height, ["rectanglelabels"] = new JsonArray("box") },
         };
 
@@ -66,7 +68,9 @@ public sealed class YoloDatasetProfileTests
     {
         var polygon = new ResultRow
         {
-            Type = RegionType.PolygonLabels, OriginalWidth = 1000, OriginalHeight = 500,
+            Type = RegionType.PolygonLabels,
+            OriginalWidth = 1000,
+            OriginalHeight = 500,
             Value = new JsonObject { ["points"] = new JsonArray(new JsonArray(10, 20), new JsonArray(30, 20), new JsonArray(30, 60), new JsonArray(10, 60)) },
         };
 
@@ -81,7 +85,9 @@ public sealed class YoloDatasetProfileTests
     {
         var brush = new ResultRow
         {
-            Type = RegionType.BrushLabels, OriginalWidth = 1000, OriginalHeight = 500,
+            Type = RegionType.BrushLabels,
+            OriginalWidth = 1000,
+            OriginalHeight = 500,
             Value = new JsonObject { ["format"] = "rle", ["rle"] = new JsonArray(1, 2, 3), ["brushlabels"] = new JsonArray("box") },
         };
 

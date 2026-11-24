@@ -4,10 +4,10 @@ using Snet.Log;
 using Snet.Model.data;
 using Snet.Windows.Controls.property;
 using Snet.Windows.Core.handler;
-using System.Windows;
-using System.IO;
 using Snet.Yolo.Server.inference;
 using Snet.Yolo.Tool.Services;
+using System.IO;
+using System.Windows;
 
 namespace Snet.Yolo.Tool
 {

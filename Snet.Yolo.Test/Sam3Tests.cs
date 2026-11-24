@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 using Snet.Yolo.Server.sam;
 using System.Net;
 using System.Security.Cryptography;
@@ -80,8 +80,11 @@ public sealed class Sam3Tests
             (definition.EncoderData!, definition.EncoderDataHash!), (definition.DecoderData!, new string('0', 64)) };
         using var client = new HttpClient(new Handler(_ => new(HttpStatusCode.OK)
         {
-            Content = new StringContent(JsonSerializer.Serialize(new {
-                sha = new string('a', 40), siblings = files.Select(f => new { rfilename = f.Item1, lfs = new { sha256 = f.Item2 } }) }))
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                sha = new string('a', 40),
+                siblings = files.Select(f => new { rfilename = f.Item1, lfs = new { sha256 = f.Item2 } })
+            }))
         }));
         var root = Path.Combine(Path.GetTempPath(), "sam3-check-" + Guid.NewGuid().ToString("N"));
         var store = new SamModelStore(root, [definition], client);

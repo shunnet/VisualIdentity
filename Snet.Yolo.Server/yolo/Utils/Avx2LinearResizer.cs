@@ -3,10 +3,10 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
+using Snet.Yolo.Server.yolo.Exceptions;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
-using Snet.Yolo.Server.yolo.Exceptions;
 namespace Snet.Yolo.Server.yolo.Utils
 {
     /// <summary>

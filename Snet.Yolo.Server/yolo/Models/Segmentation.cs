@@ -3,8 +3,8 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Text.Json.Serialization;
 using Snet.Yolo.Server.yolo.Models.Interfaces;
+using System.Text.Json.Serialization;
 namespace Snet.Yolo.Server.yolo.Models
 {
     /// <summary>Represents one instance-segmentation detection and its packed mask.</summary>

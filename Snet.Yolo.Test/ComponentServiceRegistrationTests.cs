@@ -1,7 +1,7 @@
-using System.Reflection;
-using Microsoft.AspNetCore.Components;
+﻿using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Snet.Yolo.Tasks.Components;
+using System.Reflection;
 using Xunit;
 
 namespace Snet.Yolo.Test;

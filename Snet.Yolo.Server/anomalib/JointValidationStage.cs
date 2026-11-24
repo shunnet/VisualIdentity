@@ -1,10 +1,4 @@
 ﻿namespace Snet.Yolo.Server.anomalib;
-
-using SkiaSharp;
-using Snet.Yolo.Server.models.data;
-using Snet.Yolo.Server.models.@enum;
-using System.Diagnostics;
-
 /// <summary>供调用方展示进度的推理阶段。</summary>
 public enum JointValidationStage
 {

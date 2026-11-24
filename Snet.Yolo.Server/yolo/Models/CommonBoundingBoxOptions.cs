@@ -3,8 +3,8 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.ComponentModel;
 using Snet.Yolo.Server.yolo.Configuration;
+using System.ComponentModel;
 namespace Snet.Yolo.Server.yolo.Models
 {
     /// <summary>Defines shared bounding-box and tracking-tail drawing options.</summary>

@@ -3,14 +3,14 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Buffers;
-using System.Runtime.CompilerServices;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Enums;
 using Snet.Yolo.Server.yolo.Exceptions;
 using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Server.yolo.Modules.Interfaces;
 using Snet.Yolo.Server.yolo.Modules.V8;
+using System.Buffers;
+using System.Runtime.CompilerServices;
 namespace Snet.Yolo.Server.yolo.Modules.V26
 {
     internal class PoseEstimationModuleV26 : IPoseEstimationModule

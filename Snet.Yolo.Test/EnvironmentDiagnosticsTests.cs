@@ -1,4 +1,4 @@
-using Snet.Yolo.Tasks.Components.Shell;
+﻿using Snet.Yolo.Tasks.Components.Shell;
 using Snet.Yolo.Tasks.Core.Anomalib;
 using Snet.Yolo.Tasks.Services;
 using Xunit;
@@ -37,8 +37,14 @@ public sealed class EnvironmentDiagnosticsTests
         string? onnx = AnomalibEnvironmentPlanner.OnnxRuntimeVersion, string? ultralytics = "8.4.0")
         => new()
         {
-            Torch = "2.11.0", TorchCuda = torchCuda, CudaAvailable = cuda, KernelOk = kernel,
-            Devices = cuda ? ["RTX 4080"] : [], Anomalib = anomalib, OnnxRuntime = onnx, Ultralytics = ultralytics,
+            Torch = "2.11.0",
+            TorchCuda = torchCuda,
+            CudaAvailable = cuda,
+            KernelOk = kernel,
+            Devices = cuda ? ["RTX 4080"] : [],
+            Anomalib = anomalib,
+            OnnxRuntime = onnx,
+            Ultralytics = ultralytics,
         };
 
     /// <summary>构造报告，宿主机是否有 GPU 决定 GPU 项是否为必需。</summary>

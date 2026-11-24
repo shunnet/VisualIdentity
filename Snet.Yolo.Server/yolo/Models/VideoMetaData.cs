@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: 2025 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using System.Text.Json.Serialization;
-
 namespace Snet.Yolo.Server.yolo.Models
 {
     /// <summary>Describes source and target video dimensions, timing, and device information.</summary>

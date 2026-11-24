@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2025 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using System.Data;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Models.Interfaces;
+using System.Data;
 namespace Snet.Yolo.Server.yolo.Trackers
 {
     /// <summary>Associates detections across frames using prediction and optimal assignment.</summary>

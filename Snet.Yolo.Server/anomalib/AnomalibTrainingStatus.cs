@@ -1,6 +1,5 @@
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 /// <summary>可供页面和持久化层使用的 Anomalib 训练状态快照。</summary>

@@ -3,12 +3,12 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Buffers;
-using System.Runtime.CompilerServices;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Enums;
 using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Server.yolo.Modules.Interfaces;
+using System.Buffers;
+using System.Runtime.CompilerServices;
 namespace Snet.Yolo.Server.yolo.Modules.V8
 {
     internal class ObjectDetectionModuleV8 : IObjectDetectionModule

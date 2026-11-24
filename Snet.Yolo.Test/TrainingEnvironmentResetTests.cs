@@ -1,7 +1,7 @@
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.Training;
 using Snet.Yolo.Tasks.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
 using Xunit;
 

@@ -1,13 +1,13 @@
-using System.IO.Compression;
-using System.Net;
-using System.Text.RegularExpressions;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Snet.Yolo.Server;
 using Snet.Yolo.Tasks.Core.Models;
 using Snet.Yolo.Tasks.Core.Serialization.Export;
 using Snet.Yolo.Tasks.Core.Workspace;
 using Snet.Yolo.Tasks.Services;
+using System.IO.Compression;
+using System.Net;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -144,7 +144,8 @@ public sealed class ProjectDatasetDownloadTests(ValidationMediaAccessTests.Tasks
             Assert.True(token.Success);
             using var response = await client.PostAsync("/auth/login", new FormUrlEncodedContent(new Dictionary<string, string>
             {
-                ["username"] = factory.Username, ["password"] = factory.Password,
+                ["username"] = factory.Username,
+                ["password"] = factory.Password,
                 ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups[1].Value),
             }), TestContext.Current.CancellationToken);
             Assert.Equal("/projects", response.Headers.Location?.ToString());

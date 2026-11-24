@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>已完成导出的训练产物；校准通过后自动注册，未通过时仅供手动下载。</summary>
 public sealed class AnomalibTrainingArtifact
 {

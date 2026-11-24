@@ -1,10 +1,10 @@
 ﻿using SkiaSharp;
 using Snet.Yolo.Server.handler;
 using Snet.Yolo.Server.models.data;
-using Snet.Yolo.Tasks.Services;
-using Xunit;
 using Snet.Yolo.Server.yolo.Extensions;
 using Snet.Yolo.Server.yolo.Models;
+using Snet.Yolo.Tasks.Services;
+using Xunit;
 
 namespace Snet.Yolo.Test;
 

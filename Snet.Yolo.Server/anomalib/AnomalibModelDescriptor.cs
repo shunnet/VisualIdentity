@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>Anomalib 模型的稳定描述。</summary>
 /// <param name="Kind">应用侧模型类型。</param>
 /// <param name="PythonName">传给 Python 流水线的稳定名称。</param>

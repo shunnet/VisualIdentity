@@ -1,11 +1,11 @@
-﻿using Snet.Yolo.Tasks.Core.Config;
+﻿using Microsoft.Extensions.Logging.Abstractions;
+using Snet.Yolo.Tasks.Core.Config;
 using Snet.Yolo.Tasks.Core.Editing;
 using Snet.Yolo.Tasks.Core.Models;
 using Snet.Yolo.Tasks.Core.Serialization.Export;
 using Snet.Yolo.Tasks.Core.Training;
 using Snet.Yolo.Tasks.Core.Workspace;
 using Snet.Yolo.Tasks.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -146,7 +146,9 @@ public sealed class LabelSyncTests
 
         static ResultRow Point(string name, int x) => new()
         {
-            Type = RegionType.KeyPointLabels, FromName = "kp", ParentId = "box",
+            Type = RegionType.KeyPointLabels,
+            FromName = "kp",
+            ParentId = "box",
             Value = new JsonObject { ["x"] = x, [RegionType.KeyPointLabels] = new JsonArray(name) },
         };
     }

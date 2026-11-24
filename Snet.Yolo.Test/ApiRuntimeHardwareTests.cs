@@ -1,11 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.ML.OnnxRuntime;
 using SkiaSharp;
 using Snet.Yolo.Api.Services;
 using Snet.Yolo.Server.inference;
-using System.Net;
 using System.IO.Compression;
-using System.Net.Http.Json;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;

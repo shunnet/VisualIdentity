@@ -1,4 +1,4 @@
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.History;
 using Snet.Yolo.Tasks.Services;
@@ -29,8 +29,12 @@ public sealed class AnomalibEarlyFailureRecordTests : IDisposable
         }).ToList();
         return new AnomalibTrainingRequest
         {
-            Owner = "snet", ProjectId = "p1", WorkingDirectory = Path.Combine(_root, "work"), PythonExecutable = "python",
-            Images = images, Options = new AnomalibTrainingOptions(),
+            Owner = "snet",
+            ProjectId = "p1",
+            WorkingDirectory = Path.Combine(_root, "work"),
+            PythonExecutable = "python",
+            Images = images,
+            Options = new AnomalibTrainingOptions(),
         };
     }
 

@@ -21,6 +21,9 @@ public sealed record UploadJob(
     /// <summary>页内进度与顶部指示共用的短阶段文案。</summary>
     public string? StageResourceKey => TransferStage switch
     {
-        "preparing" => "UploadPreparingSource", "awaiting-source" => "UploadWaitingSource", "paused" => "UploadTransferPaused", _ => null,
+        "preparing" => "UploadPreparingSource",
+        "awaiting-source" => "UploadWaitingSource",
+        "paused" => "UploadTransferPaused",
+        _ => null,
     };
 }

@@ -1,5 +1,5 @@
+﻿using Snet.Yolo.Server.anomalib;
 using System.IO.Compression;
-using Snet.Yolo.Server.anomalib;
 using Xunit;
 
 namespace Snet.Yolo.Test;

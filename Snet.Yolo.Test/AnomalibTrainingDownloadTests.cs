@@ -1,6 +1,6 @@
-using System.IO.Compression;
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Services;
+using System.IO.Compression;
 using Xunit;
 
 namespace Snet.Yolo.Test;

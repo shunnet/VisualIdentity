@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Components.Authorization;
+﻿using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 using Snet.Yolo.Server;
@@ -72,8 +72,13 @@ public sealed class DeepReviewRepairTests
     [Fact]
     public void Obb_ExportMatchesPixelCenterRotation_OnNonSquareImage()
     {
-        var task = TaskWith(new ResultRow { Type = RegionType.RectangleLabels, OriginalWidth = 1000, OriginalHeight = 500,
-            Value = new JsonObject { ["x"] = 20, ["y"] = 20, ["width"] = 20, ["height"] = 20, ["rotation"] = 90, ["rectanglelabels"] = new JsonArray("box") } });
+        var task = TaskWith(new ResultRow
+        {
+            Type = RegionType.RectangleLabels,
+            OriginalWidth = 1000,
+            OriginalHeight = 500,
+            Value = new JsonObject { ["x"] = 20, ["y"] = 20, ["width"] = 20, ["height"] = 20, ["rotation"] = 90, ["rectanglelabels"] = new JsonArray("box") }
+        });
         var actual = YoloLabelExporter.Build(task, YoloTaskType.Obb, ["box"]).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Skip(1).Select(value => double.Parse(value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         double[] expected = [.35, .1, .35, .5, .25, .5, .25, .1];
@@ -86,8 +91,16 @@ public sealed class DeepReviewRepairTests
         const string xml = "<View><Image name='image' value='$image'/><PolygonLabels name='poly' toName='image'><Label value='object' background='#ff0000'/></PolygonLabels><BrushLabels name='brush' toName='image'><Label value='object' background='#0000ff'/></BrushLabels></View>";
         var before = LabelingConfigParser.Parse(xml);
         var after = LabelingConfigParser.Parse(xml.Replace("value='object' background='#ff0000'", "value='defect' background='#ff0000'"));
-        var polygon = new ResultRow { Type = RegionType.PolygonLabels, FromName = "poly", Value = new JsonObject {
-            ["polygonlabels"] = new JsonArray("object"), ["points"] = new JsonArray(new JsonArray(10, 20), new JsonArray(40, 20), new JsonArray(40, 60)) } };
+        var polygon = new ResultRow
+        {
+            Type = RegionType.PolygonLabels,
+            FromName = "poly",
+            Value = new JsonObject
+            {
+                ["polygonlabels"] = new JsonArray("object"),
+                ["points"] = new JsonArray(new JsonArray(10, 20), new JsonArray(40, 20), new JsonArray(40, 60))
+            }
+        };
         var task = TaskWith(polygon);
         Assert.Equal(1, LabelSync.Apply([task], before, after).RenamedRegions);
         Assert.Equal("defect", polygon.Value!["polygonlabels"]![0]!.ToString());
@@ -119,10 +132,10 @@ public sealed class DeepReviewRepairTests
         for (var y = 0; y < 80; y++) for (var x = 0; x < 120; x++)
         { source.SetPixel(x, y, y < 40 ? (x < 60 ? SKColors.Red : SKColors.Lime) : (x < 60 ? SKColors.Blue : SKColors.Yellow)); }
         using var encoded = source.Encode(SKEncodedImageFormat.Jpeg, 90);
-        byte[] exif = [69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,(byte)orientation,0,0,0,0,0,0,0];
+        byte[] exif = [69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, (byte)orientation, 0, 0, 0, 0, 0, 0, 0];
         var jpeg = encoded.ToArray();
         using var stream = new MemoryStream();
-        stream.Write(jpeg.AsSpan(0, 2)); stream.Write([255,225,0,34]); stream.Write(exif); stream.Write(jpeg.AsSpan(2));
+        stream.Write(jpeg.AsSpan(0, 2)); stream.Write([255, 225, 0, 34]); stream.Write(exif); stream.Write(jpeg.AsSpan(2));
         using var decoded = ImageDecoder.Decode(stream.ToArray());
         Assert.Equal(width, decoded.Width); Assert.Equal(height, decoded.Height);
         var corner = decoded.GetPixel(width / 4, height / 4);
@@ -276,7 +289,8 @@ public sealed class DeepReviewRepairTests
             ModelVersion = Snet.Yolo.Server.yolo.Enums.ModelVersion.V26,
             ModelDataType = Snet.Yolo.Server.yolo.Enums.ModelDataType.Float,
             Labels = [new() { Index = 0, Name = "defect" }],
-            InputShapes = new() { ["images"] = [1, 3, 64, 64] }, InputShapeSize = 3 * 64 * 64,
+            InputShapes = new() { ["images"] = [1, 3, 64, 64] },
+            InputShapeSize = 3 * 64 * 64,
             OutputShapes = new() { ["output0"] = endToEnd ? [1, 300, 6] : [1, 5, 3] }
         };
         public Snet.Yolo.Server.yolo.Core.InferenceResult Run<T>(T[] normalizedPixels) where T : unmanaged => new(_output, ReadOnlySpan<float>.Empty);

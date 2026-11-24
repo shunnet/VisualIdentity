@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>Anomalib 训练选项。</summary>
 public sealed class AnomalibTrainingOptions
 {

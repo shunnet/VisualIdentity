@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>受支持模型的集中映射，避免页面、服务与 Python 脚本各自维护名称。</summary>
 public static class AnomalibModelCatalog
 {

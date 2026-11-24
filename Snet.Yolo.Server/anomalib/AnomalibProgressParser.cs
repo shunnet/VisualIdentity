@@ -1,6 +1,5 @@
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
-using System.Globalization;
 using System.Text.Json;
 
 /// <summary>解析 Python 流水线输出的 <c>VISUALIDENTITY_JSON:</c> 结构化进度行，并更新实时指标。</summary>

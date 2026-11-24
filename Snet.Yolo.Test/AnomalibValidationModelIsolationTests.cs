@@ -1,9 +1,9 @@
-using System.Reflection;
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Components.Pages;
 using Snet.Yolo.Tasks.Core.Localization;
 using Snet.Yolo.Tasks.Services;
+using System.Reflection;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -135,7 +135,10 @@ public sealed class AnomalibValidationModelIsolationTests
         await File.WriteAllBytesAsync(path, [1], TestContext.Current.CancellationToken);
         return new()
         {
-            Name = name, Path = path, Url = "/uploads/alice/anomalib-validation/" + name + ".png", IsVideo = false,
+            Name = name,
+            Path = path,
+            Url = "/uploads/alice/anomalib-validation/" + name + ".png",
+            IsVideo = false,
             Output = new()
             {
                 HeatmapDataUrl = null,
@@ -147,8 +150,12 @@ public sealed class AnomalibValidationModelIsolationTests
     /// <summary>构造只用于页面选择的模型元数据。</summary>
     private static RegisteredAnomalibModel Model(string run) => new()
     {
-        ProjectId = "project", RunId = run, Model = AnomalibModelKind.Padim,
-        OnnxPath = run + ".onnx", ManifestPath = run + ".json", RegisteredAtUtc = DateTime.UnixEpoch,
+        ProjectId = "project",
+        RunId = run,
+        Model = AnomalibModelKind.Padim,
+        OnnxPath = run + ".onnx",
+        ManifestPath = run + ".json",
+        RegisteredAtUtc = DateTime.UnixEpoch,
     };
 
     /// <summary>测试访问实际页面状态与事件方法所用的成员范围。</summary>

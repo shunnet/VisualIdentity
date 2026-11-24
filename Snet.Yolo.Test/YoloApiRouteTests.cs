@@ -1,8 +1,7 @@
-using System.Net;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Snet.Yolo.Api.Model;
-using System.Net.Http.Json;
+using System.Net;
 using System.Text.Json;
 using Xunit;
 
@@ -58,9 +57,16 @@ public sealed class YoloApiRouteTests
         var paths = document.GetProperty("paths");
         var actions = new Dictionary<string, string>
         {
-            ["Identity"] = "post", ["IdentityDraw"] = "post", ["Add"] = "post",
-            ["Update"] = "put", ["Delete"] = "delete", ["Query"] = "get", ["QueryAll"] = "get",
-            ["GetOriginalImage"] = "get", ["GetMarkImage"] = "get", ["GetImageDetails"] = "get",
+            ["Identity"] = "post",
+            ["IdentityDraw"] = "post",
+            ["Add"] = "post",
+            ["Update"] = "put",
+            ["Delete"] = "delete",
+            ["Query"] = "get",
+            ["QueryAll"] = "get",
+            ["GetOriginalImage"] = "get",
+            ["GetMarkImage"] = "get",
+            ["GetImageDetails"] = "get",
         };
         foreach (var (action, method) in actions)
         {

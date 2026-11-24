@@ -1,7 +1,7 @@
-using Microsoft.ML.OnnxRuntime;
+﻿using Microsoft.ML.OnnxRuntime;
 using Snet.Yolo.Server.anomalib;
-using Snet.Yolo.Server.yolo.Models.Interfaces;
 using Snet.Yolo.Server.inference;
+using Snet.Yolo.Server.yolo.Models.Interfaces;
 
 namespace Snet.VisualIdentity.JointVerificationDemo.Inference;
 

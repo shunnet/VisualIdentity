@@ -1,6 +1,6 @@
-using System.Text.Json;
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Services;
+using System.Text.Json;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -76,10 +76,19 @@ public sealed class AnomalibCalibrationExportTests
     {
         var report = new AnomalibParityResult
         {
-            Status = "passed", SampleCount = 1, NormalSampleCount = 1, NormalFalsePositiveCount = 0, MaxScoreDifference = 0, MinimumMaskIou = 1,
+            Status = "passed",
+            SampleCount = 1,
+            NormalSampleCount = 1,
+            NormalFalsePositiveCount = 0,
+            MaxScoreDifference = 0,
+            MinimumMaskIou = 1,
             NormalCalibration = new()
             {
-                Completed = completed, SampleCount = count, Quantile = .95, ImageThreshold = 58.1, PixelThreshold = 57,
+                Completed = completed,
+                SampleCount = count,
+                Quantile = .95,
+                ImageThreshold = 58.1,
+                PixelThreshold = 57,
                 Samples = [new() { FileName = "normal.bmp", RawImageScore = 58.1, RawPixelMaximum = 57 }],
                 Errors = error ? ["正常图片读取失败"] : [],
             },
@@ -96,7 +105,14 @@ public sealed class AnomalibCalibrationExportTests
     {
         var paths = Enumerable.Range(0, 20).Select(i => Path.Combine(root, $"{i}.png")).ToArray();
         for (var i = 0; i < paths.Length; i++) { File.WriteAllBytes(paths[i], [(byte)i, 1, 2]); }
-        return new() { Owner = owner, ProjectId = projectId, WorkingDirectory = root, PythonExecutable = "python", Images = paths,
-            Options = new() { Model = AnomalibModelKind.Padim, Device = "cpu", ImageSize = 256 } };
+        return new()
+        {
+            Owner = owner,
+            ProjectId = projectId,
+            WorkingDirectory = root,
+            PythonExecutable = "python",
+            Images = paths,
+            Options = new() { Model = AnomalibModelKind.Padim, Device = "cpu", ImageSize = 256 }
+        };
     }
 }

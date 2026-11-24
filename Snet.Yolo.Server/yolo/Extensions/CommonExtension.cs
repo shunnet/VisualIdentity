@@ -3,9 +3,9 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Globalization;
 using Snet.Yolo.Server.yolo.Configuration;
 using Snet.Yolo.Server.yolo.Models.Interfaces;
+using System.Globalization;
 namespace Snet.Yolo.Server.yolo.Extensions
 {
     /// <summary>Provides shared formatting, sizing, and result-filtering helpers.</summary>

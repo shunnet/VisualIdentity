@@ -1,12 +1,12 @@
-using System.Net;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Components;
+﻿using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Components.Shell;
 using Snet.Yolo.Tasks.Core.Localization;
+using System.Net;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -43,10 +43,15 @@ public sealed class AnomalibCalibrationReportTests
     {
         var report = new AnomalibParityResult
         {
-            ExportSucceeded = true, TotalSampleCount = 105, SampleCount = 105, NormalSampleCount = 105,
+            ExportSucceeded = true,
+            TotalSampleCount = 105,
+            SampleCount = 105,
+            NormalSampleCount = 105,
             SampleResults = Enumerable.Range(1, 105).Select(i => new AnomalibCalibrationSampleResult
             {
-                Index = i, FileName = $"sample-{i:D3}.png", Message = "<script>alert(1)</script>",
+                Index = i,
+                FileName = $"sample-{i:D3}.png",
+                Message = "<script>alert(1)</script>",
             }).ToArray(),
         };
         var html = await RenderAsync(report, "en-US");

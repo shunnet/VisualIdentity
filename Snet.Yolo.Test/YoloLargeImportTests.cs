@@ -1,9 +1,9 @@
+﻿using Snet.Yolo.Tasks.Core.Serialization.Export;
+using Snet.Yolo.Tasks.Core.Serialization.Import;
+using Snet.Yolo.Tasks.Services;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
-using Snet.Yolo.Tasks.Core.Serialization.Export;
-using Snet.Yolo.Tasks.Core.Serialization.Import;
-using Snet.Yolo.Tasks.Services;
 using Xunit;
 
 namespace Snet.Yolo.Test;

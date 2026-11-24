@@ -1,8 +1,4 @@
-namespace Snet.Yolo.Server.anomalib;
-
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
+﻿namespace Snet.Yolo.Server.anomalib;
 /// <summary>正常图片的稳定训练集与校准集划分。</summary>
 /// <param name="TrainingImages">训练图片。</param>
 /// <param name="CalibrationImages">校准与一致性门禁图片。</param>

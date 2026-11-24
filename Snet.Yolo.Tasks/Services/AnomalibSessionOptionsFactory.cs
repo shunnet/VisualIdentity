@@ -1,5 +1,5 @@
+﻿using Snet.Yolo.Server.inference;
 using SessionOptions = Microsoft.ML.OnnxRuntime.SessionOptions;
-using Snet.Yolo.Server.inference;
 
 namespace Snet.Yolo.Tasks.Services;
 

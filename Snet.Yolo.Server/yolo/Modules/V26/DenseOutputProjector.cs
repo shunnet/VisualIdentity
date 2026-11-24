@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using System.Buffers;
-using System.Runtime.CompilerServices;
 using Snet.Yolo.Server.yolo.Enums;
 using Snet.Yolo.Server.yolo.Exceptions;
+using System.Buffers;
+using System.Runtime.CompilerServices;
 namespace Snet.Yolo.Server.yolo.Modules.V26
 {
     /// <summary>Projects dense model outputs back to source-image coordinates.</summary>

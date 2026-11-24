@@ -1,14 +1,16 @@
-using CommunityToolkit.Mvvm.Input;
+﻿using CommunityToolkit.Mvvm.Input;
 using SkiaSharp;
 using Snet.Core.handler;
 using Snet.Model.data;
 using Snet.Utility;
 using Snet.Windows.Controls.handler;
 using Snet.Windows.Core.mvvm;
-using Snet.Yolo.Server.@interface;
 using Snet.Yolo.Server.handler;
+using Snet.Yolo.Server.@interface;
 using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Server.models.@enum;
+using Snet.Yolo.Server.yolo.Extensions;
+using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Tool.Data;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -16,8 +18,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Snet.Yolo.Server.yolo.Extensions;
-using Snet.Yolo.Server.yolo.Models;
 
 namespace Snet.Yolo.Tool.ViewModel;
 

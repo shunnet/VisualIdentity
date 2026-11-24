@@ -3,9 +3,9 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.ComponentModel;
 using Snet.Yolo.Server.yolo.Configuration;
 using Snet.Yolo.Server.yolo.Enums;
+using System.ComponentModel;
 namespace Snet.Yolo.Server.yolo.Models
 {
     /// <summary>Defines shared font and label drawing options.</summary>

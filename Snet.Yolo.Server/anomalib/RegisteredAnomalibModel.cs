@@ -1,11 +1,4 @@
 ﻿namespace Snet.Yolo.Server.anomalib;
-
-using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
-using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text.Json;
-
 /// <summary>经训练门禁注册或从模型包导入、可供独立验证页加载的 Anomalib 模型。</summary>
 public sealed class RegisteredAnomalibModel
 {

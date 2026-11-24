@@ -1,6 +1,4 @@
-using System.Text.Json.Serialization;
-
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
 /// <summary>
 /// 异常阈值来源。

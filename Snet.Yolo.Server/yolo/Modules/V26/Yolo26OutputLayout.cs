@@ -1,8 +1,6 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
-
-using Snet.Yolo.Server.yolo.Exceptions;
 
 namespace Snet.Yolo.Server.yolo.Modules.V26
 {

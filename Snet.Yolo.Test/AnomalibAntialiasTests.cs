@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 using Snet.Yolo.Server.anomalib;
 using Xunit;
 
@@ -15,8 +15,11 @@ public sealed class AnomalibAntialiasTests
         for (var x = 0; x < source.Width; x++) { source.SetPixel(x, 0, new SKColor((byte)(x * 37 % 256), 0, 0)); }
         var tensor = AnomalibOnnxInference.CreateInput(source, new()
         {
-            Width = 960, Height = 1, Interpolation = AnomalibInterpolation.BilinearAntialias,
-            NormalizationEmbedded = true, ValueRange = AnomalibValueRange.ZeroToOne,
+            Width = 960,
+            Height = 1,
+            Interpolation = AnomalibInterpolation.BilinearAntialias,
+            NormalizationEmbedded = true,
+            ValueRange = AnomalibValueRange.ZeroToOne,
         });
         int[] positions = [256, 512, 767, 900, 958, 959];
         float[] expected = [.483667821f, .418776095f, .490330279f, .446276098f, .579630971f, .550278246f];

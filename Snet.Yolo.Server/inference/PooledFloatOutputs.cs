@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2025 Niklas Swärd
-using System.Buffers;
 using Microsoft.ML.OnnxRuntime;
+using System.Buffers;
 
 namespace Snet.Yolo.Server.inference;
 

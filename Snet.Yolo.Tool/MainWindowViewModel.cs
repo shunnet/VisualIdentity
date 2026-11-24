@@ -1,10 +1,10 @@
-﻿using Snet.Windows.Core.mvvm;
-using CommunityToolkit.Mvvm.Input;
+﻿using CommunityToolkit.Mvvm.Input;
 using Snet.Core.handler;
-using Snet.Yolo.Server.inference;
-using System.Globalization;
-using Snet.Yolo.Tool.Services;
 using Snet.Windows.Controls.data;
+using Snet.Windows.Core.mvvm;
+using Snet.Yolo.Server.inference;
+using Snet.Yolo.Tool.Services;
+using System.Globalization;
 
 namespace Snet.Yolo.Tool
 {

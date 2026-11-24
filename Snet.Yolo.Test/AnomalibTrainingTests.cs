@@ -1,4 +1,4 @@
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Core.Anomalib;
 using Snet.Yolo.Tasks.Core.Training;
 using Snet.Yolo.Tasks.Services;
@@ -459,8 +459,12 @@ public sealed class AnomalibTrainingTests
                 var service = new AnomalibTrainingService(runner, new FakeRegistrar());
                 await service.TrainAsync(new AnomalibTrainingRequest
                 {
-                    Owner = "alice", ProjectId = project, WorkingDirectory = Path.Combine(root, project),
-                    PythonExecutable = "python", Images = images, Options = new AnomalibTrainingOptions { Model = AnomalibModelKind.EfficientAdSmall },
+                    Owner = "alice",
+                    ProjectId = project,
+                    WorkingDirectory = Path.Combine(root, project),
+                    PythonExecutable = "python",
+                    Images = images,
+                    Options = new AnomalibTrainingOptions { Model = AnomalibModelKind.EfficientAdSmall },
                 }, null, TestContext.Current.CancellationToken);
                 using var configuration = JsonDocument.Parse(runner.ConfigurationJson);
                 Assert.Equal(Path.Combine(AppContext.BaseDirectory, "train", "anomalib", ".cache", "imagenette"),

@@ -1,6 +1,4 @@
-using System.IO.Pipelines;
-using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Forms;
+﻿using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,6 +8,7 @@ using Snet.Yolo.Tasks.Components.Pages;
 using Snet.Yolo.Tasks.Components.Shell;
 using Snet.Yolo.Tasks.Core.Localization;
 using Snet.Yolo.Tasks.Services;
+using System.IO.Pipelines;
 using Xunit;
 
 namespace Snet.Yolo.Test;

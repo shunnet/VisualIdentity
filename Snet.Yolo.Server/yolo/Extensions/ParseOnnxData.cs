@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2023-2026 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
+using Snet.Yolo.Server.yolo.Enums;
+using Snet.Yolo.Server.yolo.Exceptions;
+using Snet.Yolo.Server.yolo.Models;
 using System.Buffers;
 using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Snet.Yolo.Server.yolo.Enums;
-using Snet.Yolo.Server.yolo.Exceptions;
-using Snet.Yolo.Server.yolo.Models;
 namespace Snet.Yolo.Server.yolo.Extensions
 {
     /// <summary>Parses runtime ONNX metadata into YoloDotNet model metadata.</summary>

@@ -1,4 +1,4 @@
-using Snet.Yolo.Server.anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Core.History;
 using Snet.Yolo.Tasks.Core.Training;
 using Snet.Yolo.Tasks.Services;
@@ -20,7 +20,10 @@ public sealed class TrainingRunRecordBuilderTests
         var options = new TrainingOptions { Model = "yolo26n.pt", Task = "detect", Epochs = 100, ImgSize = 640, Device = "0", UseVal = true };
         var context = new YoloRunContext
         {
-            RunId = "yolo-20261110080000-abc123", ProjectId = "p1", StartedAt = Started, Options = options,
+            RunId = "yolo-20261110080000-abc123",
+            ProjectId = "p1",
+            StartedAt = Started,
+            Options = options,
             Stats = new DatasetStats(100, 250, ["a", "b"], [150, 100], [30, 40], 10, true),
         };
         var status = new TrainingStatus { Phase = TrainingPhase.Complete, GpuName = "RTX 4080", YoloVersion = "8.4.0", Epoch = 100, Message = "训练完成" };
@@ -73,7 +76,11 @@ public sealed class TrainingRunRecordBuilderTests
     private static AnomalibTrainingRequest Request(AnomalibModelKind model)
         => new()
         {
-            Owner = "snet", ProjectId = "p1", WorkingDirectory = "w", PythonExecutable = "py", Images = ["a"],
+            Owner = "snet",
+            ProjectId = "p1",
+            WorkingDirectory = "w",
+            PythonExecutable = "py",
+            Images = ["a"],
             Options = new AnomalibTrainingOptions { Model = model, ImageSize = 640, MaxEpochs = 300, Device = "cuda:0" },
         };
 
@@ -99,7 +106,11 @@ public sealed class TrainingRunRecordBuilderTests
         var status = new AnomalibTrainingStatus { Phase = AnomalibTrainingPhase.Complete, StartedAt = Started, TrainingImageCount = 108, CalibrationImageCount = 15, Message = "完成" };
         var metrics = new AnomalibRunMetricsFile
         {
-            GpuName = "RTX 4080", PeakVramMiB = 8195, CompletedEpochs = 120, BestEpoch = 87, BestPixelAuroc = 0.91,
+            GpuName = "RTX 4080",
+            PeakVramMiB = 8195,
+            CompletedEpochs = 120,
+            BestEpoch = 87,
+            BestPixelAuroc = 0.91,
             TimingsSeconds = new() { ["train"] = 60.5 },
             Epochs = [new AnomalibRunMetricsEpoch { Epoch = 1, TrainLoss = 3, PixelAuroc = 0.6 }, new AnomalibRunMetricsEpoch { Epoch = 2, TrainLoss = 2, PixelAuroc = 0.7 }],
             PatchcorePlan = new AnomalibRunMetricsPlan { MemoryBank = 6912, KeepFraction = 1.0 },

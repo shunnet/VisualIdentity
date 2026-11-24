@@ -1,4 +1,4 @@
-using Snet.Yolo.Server.models;
+﻿using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.History;
 using Xunit;
 
@@ -20,8 +20,14 @@ public sealed class TrainingHistoryStoreTests : IDisposable
     private static TrainingRunRecord Record(string id, DateTime finished, ProjectKind kind = ProjectKind.Yolo)
         => new()
         {
-            Id = id, ProjectId = "project1", Kind = kind, Status = TrainingRunStatus.Complete,
-            StartedAt = finished.AddMinutes(-5), FinishedAt = finished, Algorithm = "yolo26n.pt", ImageSize = 640,
+            Id = id,
+            ProjectId = "project1",
+            Kind = kind,
+            Status = TrainingRunStatus.Complete,
+            StartedAt = finished.AddMinutes(-5),
+            FinishedAt = finished,
+            Algorithm = "yolo26n.pt",
+            ImageSize = 640,
             Yolo = new YoloRunDetails { Map5095 = 0.5, Curve = [new TrainingCurvePoint { Epoch = 1, Score = 0.1, Loss = 2 }] },
         };
 

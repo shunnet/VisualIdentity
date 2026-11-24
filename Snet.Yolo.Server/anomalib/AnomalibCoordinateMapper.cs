@@ -1,6 +1,4 @@
-using System.Buffers;
-
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
 /// <summary>
 /// 把模型异常图坐标映射回原始图片像素坐标。

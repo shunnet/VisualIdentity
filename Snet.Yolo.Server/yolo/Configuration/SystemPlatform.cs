@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2025 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
-using System.Runtime.InteropServices;
 using Snet.Yolo.Server.yolo.Enums;
+using System.Runtime.InteropServices;
 namespace Snet.Yolo.Server.yolo.Configuration
 {
     internal static class SystemPlatform

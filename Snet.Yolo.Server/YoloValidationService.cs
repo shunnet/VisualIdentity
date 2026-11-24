@@ -1,10 +1,10 @@
-using Snet.Model.data;
+﻿using Snet.Model.data;
 using Snet.Yolo.Server.handler;
 using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Server.models.@enum;
+using Snet.Yolo.Server.yolo.Models.Interfaces;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Snet.Yolo.Server.yolo.Models.Interfaces;
 
 namespace Snet.Yolo.Server;
 

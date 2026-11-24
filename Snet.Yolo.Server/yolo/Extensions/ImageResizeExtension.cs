@@ -3,9 +3,9 @@
 // https://github.com/NickSwardh/YoloDotNet
 
 using SkiaSharp;
-using System.Runtime.CompilerServices;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Handlers;
+using System.Runtime.CompilerServices;
 namespace Snet.Yolo.Server.yolo.Extensions
 {
     /// <summary>Provides image resize and tensor-normalization operations.</summary>

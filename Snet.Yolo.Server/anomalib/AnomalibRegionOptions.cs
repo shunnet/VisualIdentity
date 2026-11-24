@@ -1,6 +1,4 @@
-using System.Buffers;
-
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
 /// <summary>
 /// 异常掩码区域提取选项。

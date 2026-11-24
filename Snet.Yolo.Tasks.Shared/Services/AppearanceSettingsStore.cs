@@ -1,5 +1,5 @@
+﻿using SkiaSharp;
 using System.Text.Json;
-using SkiaSharp;
 
 namespace Snet.Yolo.Tasks.Services;
 

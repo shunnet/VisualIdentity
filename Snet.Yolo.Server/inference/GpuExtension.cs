@@ -1,8 +1,7 @@
-using Microsoft.ML.OnnxRuntime;
+﻿using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
-using System.Runtime.InteropServices;
-using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Exceptions;
+using System.Runtime.InteropServices;
 
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2023-2026 Niklas Swärd

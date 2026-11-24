@@ -1,6 +1,4 @@
-using System.Text.Json.Serialization;
-
-namespace Snet.Yolo.Server.anomalib;
+﻿namespace Snet.Yolo.Server.anomalib;
 
 /// <summary>
 /// 图像缩放方式。

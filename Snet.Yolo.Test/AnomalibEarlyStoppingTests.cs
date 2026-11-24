@@ -1,7 +1,6 @@
-﻿using System.Text.Json;
-using Snet.Yolo.Server.anomalib;
-using Snet.Yolo.Tasks.Core.Anomalib;
+﻿using Snet.Yolo.Server.anomalib;
 using Snet.Yolo.Tasks.Services;
+using System.Text.Json;
 using Xunit;
 
 namespace Snet.Yolo.Test;
@@ -62,7 +61,9 @@ public sealed class AnomalibEarlyStoppingTests
         new AnomalibTrainingOptions
         {
             Model = AnomalibModelKind.EfficientAdSmall,
-            EarlyStoppingEnabled = false, EarlyStoppingPatience = 0, EarlyStoppingMinDelta = 2,
+            EarlyStoppingEnabled = false,
+            EarlyStoppingPatience = 0,
+            EarlyStoppingMinDelta = 2,
         }.Validate();
     }
 
@@ -77,7 +78,9 @@ public sealed class AnomalibEarlyStoppingTests
     public void NonFiniteDelta_IsAlwaysRejected(bool enabled, double delta)
         => Assert.Throws<ArgumentOutOfRangeException>(() => new AnomalibTrainingOptions
         {
-            Model = AnomalibModelKind.EfficientAdSmall, EarlyStoppingEnabled = enabled, EarlyStoppingMinDelta = delta,
+            Model = AnomalibModelKind.EfficientAdSmall,
+            EarlyStoppingEnabled = enabled,
+            EarlyStoppingMinDelta = delta,
         }.Validate());
 
     /// <summary>从训练服务到 Python 配置和状态回调的完整传递不能丢失早停参数。</summary>
@@ -96,9 +99,20 @@ public sealed class AnomalibEarlyStoppingTests
             AnomalibTrainingStatus? status = null;
             await new AnomalibTrainingService(runner, runner).TrainAsync(new()
             {
-                Owner = "test", ProjectId = "earlystop", WorkingDirectory = root, PythonExecutable = "python", Images = images,
-                Options = new() { Model = AnomalibModelKind.EfficientAdSmall, Device = "cpu", MaxEpochs = 10_000,
-                    EarlyStoppingEnabled = enabled, EarlyStoppingPatience = 25, EarlyStoppingMinDelta = 0.005 },
+                Owner = "test",
+                ProjectId = "earlystop",
+                WorkingDirectory = root,
+                PythonExecutable = "python",
+                Images = images,
+                Options = new()
+                {
+                    Model = AnomalibModelKind.EfficientAdSmall,
+                    Device = "cpu",
+                    MaxEpochs = 10_000,
+                    EarlyStoppingEnabled = enabled,
+                    EarlyStoppingPatience = 25,
+                    EarlyStoppingMinDelta = 0.005
+                },
             }, snapshot => status = snapshot, TestContext.Current.CancellationToken);
             Assert.Equal(enabled, runner.Configuration.GetProperty("earlyStoppingEnabled").GetBoolean());
             Assert.Equal(25, runner.Configuration.GetProperty("earlyStoppingPatience").GetInt32());

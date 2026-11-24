@@ -1,6 +1,6 @@
+﻿using Snet.Yolo.Server.yolo.Enums;
 using System.Reflection;
 using Xunit;
-using Snet.Yolo.Server.yolo.Enums;
 
 namespace Snet.Yolo.Test;
 

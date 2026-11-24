@@ -1,5 +1,5 @@
-﻿using System.Text.Json.Serialization;
-using Snet.Yolo.Server.yolo.Models;
+﻿using Snet.Yolo.Server.yolo.Models;
+using System.Text.Json.Serialization;
 
 namespace Snet.Yolo.Server.handler
 {

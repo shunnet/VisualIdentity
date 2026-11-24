@@ -1,7 +1,7 @@
+﻿using Snet.Yolo.Server.anomalib;
+using Snet.Yolo.Server.models.data;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Snet.Yolo.Server.anomalib;
-using Snet.Yolo.Server.models.data;
 
 namespace Snet.Yolo.Tasks.Services;
 
