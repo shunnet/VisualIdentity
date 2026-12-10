@@ -40,7 +40,32 @@ public sealed class AnomalibOnnxInference : IDisposable
     /// <param name="includeHeatmap">是否生成可预览热图；视频可关闭以减少编码开销。</param>
     /// <param name="options">区域阈值及最小异常面积；空值使用默认配置。</param>
     /// <returns>原图坐标中的结构化异常信息及可选热图。</returns>
-    public async Task<AnomalibInferenceOutput> IdentifyAsync(string onnxPath, string manifestPath, string imagePath, CancellationToken cancellationToken = default, bool includeHeatmap = true, AnomalibInferenceOptions? options = null)
+    public Task<AnomalibInferenceOutput> IdentifyAsync(string onnxPath, string manifestPath, string imagePath, CancellationToken cancellationToken = default, bool includeHeatmap = true, AnomalibInferenceOptions? options = null)
+        => IdentifyAsync(onnxPath, manifestPath, imagePath, bitmap: null, cancellationToken, includeHeatmap, options);
+
+    /// <summary>对联合验证已解码的只读位图执行推理，保留区域和可选热图。</summary>
+    /// <param name="onnxPath">已授权的模型文件路径。</param>
+    /// <param name="manifestPath">模型清单路径。</param>
+    /// <param name="bitmap">由调用方持有，识别完成前不得修改或释放。</param>
+    /// <param name="cancellationToken">取消排队与推理。</param>
+    /// <param name="includeHeatmap">是否生成可预览热图。</param>
+    /// <param name="options">整图阈值、区域阈值与最小面积。</param>
+    /// <returns>原图坐标中的结构化异常信息及可选热图。</returns>
+    internal Task<AnomalibInferenceOutput> IdentifyDecodedAsync(string onnxPath, string manifestPath, SKBitmap bitmap,
+        CancellationToken cancellationToken, bool includeHeatmap, AnomalibInferenceOptions? options)
+        => IdentifyAsync(onnxPath, manifestPath, imagePath: null, bitmap, cancellationToken, includeHeatmap, options);
+
+    /// <summary>两种输入经过同一硬件快照和会话租约逻辑。</summary>
+    /// <param name="onnxPath">已授权的模型文件路径。</param>
+    /// <param name="manifestPath">模型清单路径。</param>
+    /// <param name="imagePath">未提供位图时读取的本地图片路径。</param>
+    /// <param name="bitmap">可选的调用方只读位图。</param>
+    /// <param name="cancellationToken">取消排队或执行。</param>
+    /// <param name="includeHeatmap">是否编码预览热图。</param>
+    /// <param name="options">识别参数。</param>
+    /// <returns>识别结果。</returns>
+    private async Task<AnomalibInferenceOutput> IdentifyAsync(string onnxPath, string manifestPath, string? imagePath, SKBitmap? bitmap,
+        CancellationToken cancellationToken, bool includeHeatmap, AnomalibInferenceOptions? options)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(onnxPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
@@ -55,13 +80,22 @@ public sealed class AnomalibOnnxInference : IDisposable
         {
             // 排队期间管理员可能已切到 CPU 或另一张 GPU，以开始执行时的配置为准。
             if (usesCuda) { snapshot = _optionsFactory.Capture(); }
-            return await IdentifyCoreAsync(onnxPath, manifestPath, imagePath, options, includeHeatmap, snapshot, cancellationToken).ConfigureAwait(false);
+            return await IdentifyCoreAsync(onnxPath, manifestPath, imagePath, bitmap, options, includeHeatmap, snapshot, cancellationToken).ConfigureAwait(false);
         }
         finally { if (usesCuda) { _cudaGate.Release(); } }
     }
 
     /// <summary>在固定硬件上执行预处理、推理及结果解析，并确保租约始终归还。</summary>
-    private async Task<AnomalibInferenceOutput> IdentifyCoreAsync(string onnxPath, string manifestPath, string imagePath,
+    /// <param name="onnxPath">模型文件路径。</param>
+    /// <param name="manifestPath">模型清单路径。</param>
+    /// <param name="imagePath">需要解码时使用的原图路径。</param>
+    /// <param name="sharedBitmap">可选的只读位图，由调用者负责释放。</param>
+    /// <param name="options">已经校验的识别参数。</param>
+    /// <param name="includeHeatmap">是否编码热图。</param>
+    /// <param name="snapshot">执行时采用的设备快照。</param>
+    /// <param name="cancellationToken">取消预处理、原生执行与后处理的令牌。</param>
+    /// <returns>分段计时、异常结果与可选热图。</returns>
+    private async Task<AnomalibInferenceOutput> IdentifyCoreAsync(string onnxPath, string manifestPath, string? imagePath, SKBitmap? sharedBitmap,
         AnomalibInferenceOptions options, bool includeHeatmap, IAnomalibSessionOptionsFactory snapshot, CancellationToken cancellationToken)
     {
         using var lease = Acquire(onnxPath, manifestPath, snapshot);
@@ -70,9 +104,12 @@ public sealed class AnomalibOnnxInference : IDisposable
         // 解码与缩放是纯 CPU 的重活（5120×5120 的 BMP 解码要几十到几百毫秒，缩放曾是单线程的 250–530 毫秒），
         // 放到线程池执行，不阻塞 Blazor 电路线程；各阶段耗时分别记录，页面日志里能看到时间花在哪。
         var stage = Stopwatch.StartNew();
-        using var bitmap = await Task.Run(() => Snet.Yolo.Server.handler.ImageDecoder.Decode(imagePath), cancellationToken).ConfigureAwait(false);
+        using var decoded = sharedBitmap is null
+            ? await Task.Run(() => Snet.Yolo.Server.handler.ImageDecoder.Decode(imagePath!), cancellationToken).ConfigureAwait(false)
+            : null;
+        var bitmap = sharedBitmap ?? decoded!;
         if (bitmap.Width <= 0 || bitmap.Height <= 0) { throw new InvalidDataException("图片尺寸无效。"); }
-        var decodeMilliseconds = stage.ElapsedMilliseconds;
+        var decodeMilliseconds = decoded is null ? 0 : stage.ElapsedMilliseconds;
         stage.Restart();
         var tensor = await Task.Run(() => CreateInput(bitmap, session.Manifest.Input), cancellationToken).ConfigureAwait(false);
         var preprocessMilliseconds = stage.ElapsedMilliseconds;

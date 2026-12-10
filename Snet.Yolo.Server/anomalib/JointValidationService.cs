@@ -1,6 +1,7 @@
 ﻿namespace Snet.Yolo.Server.anomalib;
 
 using SkiaSharp;
+using Snet.Yolo.Server.handler;
 using Snet.Yolo.Server.models.data;
 using Snet.Yolo.Server.models.@enum;
 using System.Diagnostics;
@@ -21,7 +22,18 @@ public sealed class JointValidationService(
         return new JointValidationModels(anomalib, yolo);
     }
 
-    /// <summary>每次识别前重新按用户校验模型归属。</summary>
+    /// <summary>校验模型归属，联合模式按 YOLO、Anomalib 顺序借用同一份解码像素。</summary>
+    /// <param name="owner">当前用户，用于限定可选模型。</param>
+    /// <param name="projectId">Anomalib 模型的工程标识。</param>
+    /// <param name="runId">Anomalib 训练记录标识。</param>
+    /// <param name="yoloModelIndex">YOLO 验证模型登记编号。</param>
+    /// <param name="imagePath">调用方已验证可读取的原图路径。</param>
+    /// <param name="mode">联合识别或只运行指定模型。</param>
+    /// <param name="onStage">本次识别的阶段通知回调。</param>
+    /// <param name="cancellationToken">取消排队、识别或后处理。</param>
+    /// <param name="anomalibOptions">异常判定阈值和区域参数。</param>
+    /// <param name="yoloParametersJson">YOLO 阈值参数。</param>
+    /// <returns>模型各自的结果和空间关联结果。</returns>
     public async Task<JointValidationOutput> IdentifyAsync(
         string owner,
         string? projectId,
@@ -51,9 +63,16 @@ public sealed class JointValidationService(
 
         var detections = new List<JointDetection>();
         var yoloMilliseconds = 0L;
+        if (yoloModel is not null) { onStage?.Invoke(JointValidationStage.YoloStarted); }
+        var yoloTimer = Stopwatch.StartNew();
+        using var bitmap = yoloModel is null ? null
+            : await Task.Run(() => ImageDecoder.Decode(imagePath), cancellationToken);
         if (yoloModel is not null)
         {
-            yoloMilliseconds = await IdentifyYoloAsync(owner, yoloModel, imagePath, yoloParametersJson, detections, onStage, cancellationToken);
+            bitmap!.SetImmutable();
+            await IdentifyYoloAsync(yoloModel, bitmap, yoloParametersJson, detections, cancellationToken);
+            yoloMilliseconds = yoloTimer.ElapsedMilliseconds;
+            onStage?.Invoke(JointValidationStage.YoloCompleted);
         }
 
         // 联合模式即使 YOLO 没有任何检测框，也要执行 Anomalib。
@@ -62,28 +81,29 @@ public sealed class JointValidationService(
         if (anomalibModel is not null)
         {
             onStage?.Invoke(JointValidationStage.AnomalibStarted);
-            anomalib = await anomalibInference.IdentifyAsync(anomalibModel.OnnxPath, anomalibModel.ManifestPath, imagePath, cancellationToken, options: anomalibOptions);
+            anomalib = bitmap is null
+                ? await anomalibInference.IdentifyAsync(anomalibModel.OnnxPath, anomalibModel.ManifestPath, imagePath, cancellationToken, options: anomalibOptions)
+                : await anomalibInference.IdentifyDecodedAsync(anomalibModel.OnnxPath, anomalibModel.ManifestPath, bitmap, cancellationToken, includeHeatmap: true, anomalibOptions);
             onStage?.Invoke(JointValidationStage.AnomalibCompleted);
         }
 
         return new JointValidationOutput(anomalib, JointValidationMatcher.Match(anomalib?.Result.Regions ?? [], detections), mode, yoloModel is not null, yoloMilliseconds);
     }
 
-    /// <summary>完成 YOLO 阶段并将目标框转换为原图坐标。</summary>
-    private async Task<long> IdentifyYoloAsync(string owner, OnnxData yoloModel, string imagePath, string? parameters,
-        List<JointDetection> detections, Action<JointValidationStage>? onStage, CancellationToken cancellationToken)
+    /// <summary>借用已按 EXIF 摆正方向的像素完成 YOLO 阶段，并裁剪出有效原图框。</summary>
+    /// <param name="yoloModel">当前用户的模型登记。</param>
+    /// <param name="bitmap">与 Anomalib 共用的不可变位图，所有权由调用者持有。</param>
+    /// <param name="parameters">本次验证的阈值参数。</param>
+    /// <param name="detections">接收本次识别的有效检测框。</param>
+    /// <param name="cancellationToken">取消排队或识别。</param>
+    private async Task IdentifyYoloAsync(OnnxData yoloModel, SKBitmap bitmap, string? parameters,
+        List<JointDetection> detections, CancellationToken cancellationToken)
     {
-        var image = await File.ReadAllBytesAsync(imagePath, cancellationToken);
-        onStage?.Invoke(JointValidationStage.YoloStarted);
-        var timer = Stopwatch.StartNew();
-        var result = parameters is null
-            ? await yoloValidation.IdentifyAsync(owner, yoloModel.index, image, cancellationToken: cancellationToken)
-            : await yoloValidation.IdentifyAsync(owner, yoloModel.index, image, parameters, cancellationToken);
-        timer.Stop();
+        using var image = SKImage.FromBitmap(bitmap);
+        var result = await yoloValidation.IdentifyDecodedAsync(yoloModel, image, parameters, cancellationToken).ConfigureAwait(false);
         if (!result.Status) { throw new InvalidOperationException("YOLO 识别失败：" + result.Message); }
-        using var codec = SKCodec.Create(imagePath) ?? throw new InvalidDataException("无法解码待识别图片。");
-        var imageWidth = codec.Info.Width;
-        var imageHeight = codec.Info.Height;
+        var imageWidth = bitmap.Width;
+        var imageHeight = bitmap.Height;
         if (yoloModel.onnxType == OnnxType.ObjectDetection && result.GetDetails(out List<ObjectDetectionResultData>? boxes) && boxes is not null)
         {
             foreach (var item in boxes)
@@ -101,10 +121,15 @@ public sealed class JointValidationService(
             }
         }
 
-        onStage?.Invoke(JointValidationStage.YoloCompleted);
-        return timer.ElapsedMilliseconds;
     }
 
+    /// <summary>将边界裁剪到摆正后的原图，过滤空框。</summary>
+    /// <param name="name">YOLO 类别名。</param>
+    /// <param name="confidence">检测置信度。</param>
+    /// <param name="bounds">模型映射回输入图的原始边界框。</param>
+    /// <param name="imageWidth">摆正后的原图宽度。</param>
+    /// <param name="imageHeight">摆正后的原图高度。</param>
+    /// <returns>有效检测框，或在无交叠时返回 null。</returns>
     private static JointDetection? CreateDetection(string name, double confidence, SKRectI bounds, int imageWidth, int imageHeight)
     {
         var left = Math.Clamp(bounds.Left, 0, imageWidth);

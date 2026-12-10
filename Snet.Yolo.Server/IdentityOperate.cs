@@ -154,13 +154,21 @@ namespace Snet.Yolo.Server
         }, token);
 
         /// <inheritdoc/>
-        public Task<OperateResult> RunAsync(ObjectDetectionData data, CancellationToken token) => RunSerializedAsync(async effectiveToken =>
+        public Task<OperateResult> RunAsync(ObjectDetectionData data, CancellationToken token)
+            => RunAsync(data, image: null, token);
+
+        /// <summary>运行目标检测；调用者提供只读图像时借用像素，否则从输入字节解码。</summary>
+        /// <param name="data">识别参数及可选的编码图像。</param>
+        /// <param name="image">调用期间保持有效的只读图像，所有权属于调用者。</param>
+        /// <param name="token">取消会话排队或结果处理。</param>
+        /// <returns>原图坐标中的识别结果。</returns>
+        internal Task<OperateResult> RunAsync(ObjectDetectionData data, SKImage? image, CancellationToken token) => RunSerializedAsync(async effectiveToken =>
         {
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var image = DecodeInferenceImage(data.File);
-                var results = Init().RunObjectDetection(image, data.Confidence, data.Iou);
+                using var decoded = image is null ? DecodeInferenceImage(data.File) : null;
+                var results = Init().RunObjectDetection(image ?? decoded!, data.Confidence, data.Iou);
                 var resultData = results.ToObjectDetectionResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
             }
@@ -188,13 +196,21 @@ namespace Snet.Yolo.Server
         }, token);
 
         /// <inheritdoc/>
-        public Task<OperateResult> RunAsync(SegmentationData data, CancellationToken token) => RunSerializedAsync(async effectiveToken =>
+        public Task<OperateResult> RunAsync(SegmentationData data, CancellationToken token)
+            => RunAsync(data, image: null, token);
+
+        /// <summary>运行实例分割；调用者提供只读图像时借用像素，否则从输入字节解码。</summary>
+        /// <param name="data">识别参数及可选的编码图像。</param>
+        /// <param name="image">调用期间保持有效的只读图像，所有权属于调用者。</param>
+        /// <param name="token">取消会话排队或结果处理。</param>
+        /// <returns>原图坐标中的识别结果。</returns>
+        internal Task<OperateResult> RunAsync(SegmentationData data, SKImage? image, CancellationToken token) => RunSerializedAsync(async effectiveToken =>
         {
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var image = DecodeInferenceImage(data.File);
-                var results = Init().RunSegmentation(image, data.Confidence, data.PixelConfidence, data.Iou);
+                using var decoded = image is null ? DecodeInferenceImage(data.File) : null;
+                var results = Init().RunSegmentation(image ?? decoded!, data.Confidence, data.PixelConfidence, data.Iou);
                 var resultData = results.ToSegmentationResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
             }

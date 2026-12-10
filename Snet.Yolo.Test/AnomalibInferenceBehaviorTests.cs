@@ -131,6 +131,35 @@ public sealed class AnomalibInferenceBehaviorTests : IDisposable
         Assert.True(loose.Result.Regions.Sum(region => region.PixelArea) > strict.Result.Regions.Sum(region => region.PixelArea));
     }
 
+    /// <summary>借用的位图不会被释放，跳过解码和 PNG 时异常结果仍一致。</summary>
+    [Fact]
+    public async Task DecodedImage_ReusesPixelsAndKeepsRegionsWithOrWithoutHeatmap()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var options = new AnomalibInferenceOptions { PixelThreshold = 0.3f, MinimumArea = 1 };
+        var file = await IdentifyAsync(options);
+        using var bitmap = Snet.Yolo.Server.handler.ImageDecoder.Decode(_imagePath);
+        bitmap.SetImmutable();
+
+        var shared = await _inference.IdentifyDecodedAsync(_onnxPath, _manifestPath, bitmap, token, includeHeatmap: true, options);
+        var withoutHeatmap = await _inference.IdentifyDecodedAsync(_onnxPath, _manifestPath, bitmap, token, includeHeatmap: false, options);
+
+        Assert.Equal(0, shared.Result.DecodeMilliseconds);
+        Assert.Equal(file.HeatmapDataUrl, shared.HeatmapDataUrl);
+        Assert.Empty(withoutHeatmap.HeatmapDataUrl);
+        foreach (var result in new[] { shared.Result, withoutHeatmap.Result })
+        {
+            Assert.Equal(file.Result.ImageScore, result.ImageScore);
+            Assert.Equal(file.Result.IsAnomalous, result.IsAnomalous);
+            Assert.Equal(
+                file.Result.Regions.Select(x => (x.RegionId, x.Bounds, x.PixelArea, x.MaximumScore, x.MeanScore)),
+                result.Regions.Select(x => (x.RegionId, x.Bounds, x.PixelArea, x.MaximumScore, x.MeanScore)));
+            Assert.Equal(file.Result.OriginalWidth, result.OriginalWidth);
+            Assert.Equal(file.Result.OriginalHeight, result.OriginalHeight);
+        }
+        Assert.Equal(SKColors.White, bitmap.GetPixel(0, 0));
+    }
+
     private sealed class CpuOptionsFactory : IAnomalibSessionOptionsFactory
     {
         public SessionOptions Create() => new();

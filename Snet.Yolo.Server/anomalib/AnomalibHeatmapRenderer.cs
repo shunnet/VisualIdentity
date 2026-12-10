@@ -35,7 +35,7 @@ internal static class AnomalibHeatmapRenderer
         using var pixmap = bitmap.PeekPixels();
         using var encoded = pixmap.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 1))
             ?? throw new InvalidDataException("热图 PNG 编码失败。");
-        return "data:image/png;base64," + Convert.ToBase64String(encoded.ToArray());
+        return "data:image/png;base64," + Convert.ToBase64String(encoded.AsSpan());
     }
 
     /// <summary>按整数倍缩小（块内取最大值，几个像素的小缺陷缩小后也不会被稀释）并着色。</summary>

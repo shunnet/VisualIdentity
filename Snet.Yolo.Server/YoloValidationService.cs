@@ -1,4 +1,5 @@
-﻿using Snet.Model.data;
+﻿using SkiaSharp;
+using Snet.Model.data;
 using Snet.Yolo.Server.handler;
 using Snet.Yolo.Server.inference;
 using Snet.Yolo.Server.models.data;
@@ -67,10 +68,39 @@ public sealed class YoloValidationService(ManageOperate models, Func<string, IEx
         {
             return OperateResult.CreateFailureResult("模型不存在或无权访问。");
         }
+        return await RunModelAsync(model, (operate, type) => RunImageAsync(operate, type, image, parametersJson, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>联合验证已按用户校验模型时，借用已解码图像执行检测或分割。</summary>
+    /// <param name="model">由联合验证按用户归属选择的模型记录。</param>
+    /// <param name="image">调用返回前由调用方持有的只读图像。</param>
+    /// <param name="parametersJson">本次请求的参数；空值采用联合验证的默认阈值。</param>
+    /// <param name="cancellationToken">取消会话排队或结果处理。</param>
+    /// <returns>本次 YOLO 验证结果。</returns>
+    internal Task<OperateResult> IdentifyDecodedAsync(OnnxData model, SKImage image, string? parametersJson, CancellationToken cancellationToken)
+        => RunModelAsync(model, (operate, type) => type switch
+        {
+            OnnxType.ObjectDetection => parametersJson is null
+                ? operate.RunAsync(new ObjectDetectionData([], 0.25, 0.45), image, cancellationToken)
+                : operate.RunAsync(ReadParameters<ObjectDetectionData>(parametersJson), image, cancellationToken),
+            OnnxType.Segmentation => parametersJson is null
+                ? operate.RunAsync(new SegmentationData([], 0.25, 0.65, 0.45), image, cancellationToken)
+                : operate.RunAsync(ReadParameters<SegmentationData>(parametersJson), image, cancellationToken),
+            _ => throw new ArgumentException("联合验证需要目标检测或实例分割模型。", nameof(model)),
+        }, cancellationToken);
+
+    /// <summary>用当前设备的可复用会话或临时会话运行识别，结束时归还或释放资源。</summary>
+    /// <param name="model">已校验归属的模型登记。</param>
+    /// <param name="run">只在本次调用期间借用识别会话的操作。</param>
+    /// <param name="cancellationToken">取消会话排队的令牌。</param>
+    /// <returns>识别操作的结果。</returns>
+    private async Task<OperateResult> RunModelAsync(OnnxData model, Func<IdentityOperate, OnnxType, Task<OperateResult>> run, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var type = model.onnxType ?? OnnxType.ObjectDetection;
         if (_sessions is not null)
         {
-            return await _sessions.RunAsync(model, operate => RunImageAsync(operate, type, image, parametersJson, cancellationToken), cancellationToken);
+            return await _sessions.RunAsync(model, operate => run(operate, type), cancellationToken);
         }
         await using var operate = new IdentityOperate(new IdentityData
         {
@@ -78,7 +108,7 @@ public sealed class YoloValidationService(ManageOperate models, Func<string, IEx
             Hardware = createProvider(Path.Combine(model.path ?? "", model.name ?? "")),
             IdentifyType = type,
         });
-        return await RunImageAsync(operate, type, image, parametersJson, cancellationToken);
+        return await run(operate, type);
     }
 
     /// <summary>将每张图的新参数交给与已登记类型对应的强类型入口，支持取消排队。</summary>
@@ -105,8 +135,15 @@ public sealed class YoloValidationService(ManageOperate models, Func<string, IEx
     /// <returns>只用于本次调用的输入对象。</returns>
     private static T SetImage<T>(string json, byte[] image) where T : class, Snet.Yolo.Server.@interface.IData, new()
     {
-        var input = JsonSerializer.Deserialize<T>(json, JsonOptions) ?? new T();
+        var input = ReadParameters<T>(json);
         input.File = image;
         return input;
     }
+
+    /// <summary>读取目标任务的参数，接受页面保存的数字或数字字符串。</summary>
+    /// <typeparam name="T">识别输入类型。</typeparam>
+    /// <param name="json">本次识别的参数对象。</param>
+    /// <returns>供本次请求使用的参数。</returns>
+    private static T ReadParameters<T>(string json) where T : class, new()
+        => JsonSerializer.Deserialize<T>(json, JsonOptions) ?? new T();
 }
