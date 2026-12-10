@@ -670,6 +670,10 @@
   <data name="SettingsRuntimeNoGpu" xml:space="preserve"><value>未检测到 NVIDIA GPU。</value></data>
   <data name="SettingsRuntimeScope" xml:space="preserve"><value>作用于全站用户的 YOLO、Anomalib 和联合验证；SAM 辅助标注和 Python 训练继续独立选择设备。</value></data>
   <data name="SettingsRuntimeApplyHint" xml:space="preserve"><value>硬件设置与外观设置分别保存。新建识别会话使用已保存的设备，正在运行的会话不会被打断。CUDA 保存前先检查环境，失败时保留原配置。</value></data>
+  <data name="SettingsInferenceIdleTimeout" xml:space="preserve"><value>模型空闲回收时间（秒）</value></data>
+  <data name="SettingsInferenceIdleApply" xml:space="preserve"><value>应用回收时间</value></data>
+  <data name="SettingsInferenceIdleHint" xml:space="preserve"><value>YOLO、Anomalib 和联合验证共用此时间，默认 3600 秒（1 小时）。从最后一次识别完成开始计时，超时后释放模型会话。</value></data>
+  <data name="SettingsInferenceIdleSaved" xml:space="preserve"><value>模型空闲回收时间已保存</value></data>
   <data name="SettingsRuntimeApply" xml:space="preserve"><value>应用运算硬件</value></data>
   <data name="SettingsRuntimeSaved" xml:space="preserve"><value>运算硬件已保存，新建识别会话将使用所选设备。</value></data>
   <data name="SettingsRuntimeDetecting" xml:space="preserve"><value>正在检测 GPU 设备…</value></data>

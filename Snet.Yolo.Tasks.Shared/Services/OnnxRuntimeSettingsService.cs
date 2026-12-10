@@ -27,7 +27,17 @@ public sealed class OnnxRuntimeSettingsService(CurrentUserContext user, OnnxRunt
         }
         cancellationToken.ThrowIfCancellationRequested();
         var previousKey = store.Current.CacheKey;
-        store.Save(settings);
+        store.SaveHardware(settings);
         if (previousKey != settings.CacheKey) { inference?.Clear(); }
+    }
+
+    /// <summary>管理员可独立保存空闲时间，无需重新准备 GPU 运行库。</summary>
+    /// <param name="seconds">YOLO、Anomalib 和联合验证共用的空闲秒数。</param>
+    /// <param name="cancellationToken">取消设置保存。</param>
+    public async Task SaveIdleTimeoutAsync(int seconds, CancellationToken cancellationToken = default)
+    {
+        if (!await user.IsAdministratorAsync()) { throw new UnauthorizedAccessException("只有管理员可以修改全站推理设置。"); }
+        cancellationToken.ThrowIfCancellationRequested();
+        store.SaveIdleTimeout(seconds);
     }
 }

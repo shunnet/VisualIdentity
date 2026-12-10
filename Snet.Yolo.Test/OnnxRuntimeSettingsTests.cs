@@ -23,6 +23,27 @@ public sealed class OnnxRuntimeSettingsTests
         finally { if (Directory.Exists(directory)) { Directory.Delete(directory, true); } }
     }
 
+    /// <summary>升级已有配置时使用一小时；分别保存期限与硬件不会覆盖另一项。</summary>
+    [Fact]
+    public void Store_LoadsLegacyFileAndPersistsIndependentSettings()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{"Hardware":1,"GpuId":2}""");
+            var store = new OnnxRuntimeSettingsStore(path);
+            Assert.Equal(3600, store.Current.IdleTimeoutSeconds);
+            store.SaveIdleTimeout(125);
+            Assert.Equal("cuda:2", store.Current.CacheKey);
+            store.SaveHardware(new() { Hardware = OnnxRuntimeHardware.Cpu });
+            Assert.Equal(125, new OnnxRuntimeSettingsStore(path).Current.IdleTimeoutSeconds);
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.SaveIdleTimeout(0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.SaveIdleTimeout(86401));
+            Assert.Equal(125, new OnnxRuntimeSettingsStore(path).Current.IdleTimeoutSeconds);
+        }
+        finally { File.Delete(path); }
+    }
+
     /// <summary>非法 GPU 和未知枚举不能改变内存快照或落盘配置。</summary>
     [Theory]
     [InlineData(0, -1)]

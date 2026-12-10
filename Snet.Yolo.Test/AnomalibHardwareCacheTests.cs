@@ -1,4 +1,5 @@
 ﻿using SkiaSharp;
+using Snet.Yolo.Server.inference;
 using Snet.Yolo.Server.anomalib;
 using System.Security.Cryptography;
 using Xunit;
@@ -94,6 +95,34 @@ public sealed class AnomalibHardwareCacheTests
             Assert.Equal(1, factory.Created);
             clock.Advance(TimeSpan.FromSeconds(2));
             inference.ExpireIdleSessions();
+            using var next = inference.Acquire(files.Model, files.Manifest);
+            Assert.Equal(2, factory.Created);
+        }
+        finally { Directory.Delete(files.Directory, true); }
+    }
+
+    /// <summary>站点默认一小时，延长或缩短配置时按最新的期限回收已缓存会话。</summary>
+    [Fact]
+    public void SavedIdleTimeoutAppliesToExistingSession()
+    {
+        var files = CreateFixture();
+        try
+        {
+            var clock = new ManualClock();
+            var factory = new SwitchingAnomalibOptionsFactory();
+            var settings = new OnnxRuntimeSettingsStore(Path.Combine(files.Directory, "settings.json"));
+            using var inference = new AnomalibOnnxInference(factory, clock, settings);
+            using (inference.Acquire(files.Model, files.Manifest)) { }
+            clock.Advance(TimeSpan.FromMinutes(2));
+            inference.ExpireIdleSessions();
+            using (inference.Acquire(files.Model, files.Manifest)) { }
+            Assert.Equal(1, factory.Created);
+
+            clock.Advance(TimeSpan.FromSeconds(10));
+            settings.SaveIdleTimeout(30);
+            inference.ExpireIdleSessions();
+            Assert.Equal(1, factory.Created);
+            settings.SaveIdleTimeout(5);
             using var next = inference.Acquire(files.Model, files.Manifest);
             Assert.Equal(2, factory.Created);
         }

@@ -10,6 +10,9 @@ public sealed class OnnxRuntimeSettingsStore
     private readonly object _sync = new();
     private OnnxRuntimeSettings _current;
 
+    /// <summary>在空闲回收时间变更并写入磁盘后通知会话缓存。</summary>
+    internal event Action? IdleTimeoutChanged;
+
     /// <summary>加载已保存配置；损坏文件使用宿主默认配置并记录日志。</summary>
     /// <param name="path">宿主指定的持久化配置路径。</param>
     /// <param name="defaults">无有效文件时的配置；省略则为 CPU。</param>
@@ -37,11 +40,27 @@ public sealed class OnnxRuntimeSettingsStore
 
     /// <summary>先完成原子文件替换，再切换内存快照。</summary>
     /// <param name="settings">已经授权并完成硬件可用性验证的配置。</param>
-    public void Save(OnnxRuntimeSettings settings)
+    public void Save(OnnxRuntimeSettings settings) => Update(_ => settings);
+
+    /// <summary>独立更新推理设备，保留当前的空闲时间。</summary>
+    /// <param name="settings">已完成硬件验证的配置。</param>
+    public void SaveHardware(OnnxRuntimeSettings settings)
+        => Update(current => current with { Hardware = settings.Hardware, GpuId = settings.GpuId });
+
+    /// <summary>独立保存空闲回收时间，保留已配置的硬件。</summary>
+    /// <param name="seconds">最后一次识别完成后保留会话的秒数。</param>
+    public void SaveIdleTimeout(int seconds) => Update(current => current with { IdleTimeoutSeconds = seconds });
+
+    /// <summary>在同一把锁内读取并更新，避免两个独立设置相互覆盖。</summary>
+    /// <param name="change">构造待提交的配置快照。</param>
+    private void Update(Func<OnnxRuntimeSettings, OnnxRuntimeSettings> change)
     {
-        settings.Validate();
+        bool idleChanged;
         lock (_sync)
         {
+            var settings = change(_current);
+            settings.Validate();
+            idleChanged = settings.IdleTimeoutSeconds != _current.IdleTimeoutSeconds;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
             var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -52,5 +71,6 @@ public sealed class OnnxRuntimeSettingsStore
             }
             finally { if (File.Exists(temporary)) { File.Delete(temporary); } }
         }
+        if (idleChanged) { IdleTimeoutChanged?.Invoke(); }
     }
 }

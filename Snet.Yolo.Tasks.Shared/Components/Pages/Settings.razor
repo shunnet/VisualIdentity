@@ -89,7 +89,19 @@
                 @if (_detectingRuntimeGpus) { <p class="ls-hint" role="status" data-runtime-gpu-detecting><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>@T("SettingsRuntimeDetecting")</p> }
                 else if (!_supportsCuda) { <p class="ls-hint">@T("SettingsRuntimeCpuOnly")</p> }
                 else if (_runtimeGpus.Count == 0) { <p class="ls-hint">@T("SettingsRuntimeNoGpu") <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="RefreshRuntimeGpusAsync" disabled="@(_saving || _detectingRuntimeGpus)">@T("SettingsRuntimeRefreshGpu")</button></p> }
+                <div class="ls-runtime-toolbar">
+                    <label class="d-grid gap-1">
+                        <span>@T("SettingsInferenceIdleTimeout")</span>
+                        <input type="number" class="form-control form-control-sm" min="@InferenceIdleTimeout.MinimumSeconds" max="@InferenceIdleTimeout.MaximumSeconds" step="1"
+                               @bind="_runtimeIdleTimeoutSeconds" @bind:event="oninput" disabled="@(!_admin || _saving)" />
+                    </label>
+                    <button type="button" class="btn btn-sm btn-outline-secondary ls-runtime-apply" @onclick="SaveIdleTimeoutAsync"
+                            disabled="@(!_admin || _saving || !InferenceIdleTimeout.IsValid(_runtimeIdleTimeoutSeconds))">
+                        <i class="bi bi-check2" aria-hidden="true"></i>@T("SettingsInferenceIdleApply")
+                    </button>
+                </div>
                 <div class="ls-runtime-notes">
+                    <p class="ls-hint">@T("SettingsInferenceIdleHint")</p>
                     <p class="ls-hint">@T("SettingsRuntimeScope")</p>
                     <p class="ls-hint">@T("SettingsRuntimeApplyHint")</p>
                 </div>
@@ -179,6 +191,7 @@
     private readonly CancellationTokenSource _runtimeCancellation = new();
     private OnnxRuntimeHardware _runtimeHardware;
     private int _runtimeGpuId;
+    private int _runtimeIdleTimeoutSeconds;
     private bool _supportsCuda, _detectingRuntimeGpus;
     private string _runtimeProgress = "";
     private IReadOnlyList<GpuMetrics> _runtimeGpus = [];
@@ -322,6 +335,7 @@
         Theme.Changed += Refresh;
         _runtimeHardware = RuntimeStore.Current.Hardware;
         _runtimeGpuId = RuntimeStore.Current.GpuId;
+        _runtimeIdleTimeoutSeconds = RuntimeStore.Current.IdleTimeoutSeconds;
         _supportsCuda = Snet.Yolo.Server.inference.OnnxSessionOptions.SupportsCuda;
         await RefreshRuntimeGpusAsync();
         _environmentPoll = Components.Any(component => ResetStatus(component)?.IsActive == true) ? PollEnvironmentAsync(_runtimeCancellation.Token) : null;
@@ -416,6 +430,23 @@
         }
         catch (OperationCanceledException) when (_runtimeCancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        { _runtimeProgress = error.Message; Toast.ShowError(error.Message); }
+        finally { _saving = false; }
+    }
+
+    /// <summary>独立保存会话空闲时间，保留运算设备和界面设置。</summary>
+    private async Task SaveIdleTimeoutAsync()
+    {
+        if (!_admin || _saving) { return; }
+        _saving = true; _runtimeProgress = "";
+        try
+        {
+            await RuntimeSettings.SaveIdleTimeoutAsync(_runtimeIdleTimeoutSeconds, _runtimeCancellation.Token);
+            _runtimeProgress = T("SettingsInferenceIdleSaved");
+            Toast.ShowSuccess(_runtimeProgress);
+        }
+        catch (OperationCanceledException) when (_runtimeCancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         { _runtimeProgress = error.Message; Toast.ShowError(error.Message); }
         finally { _saving = false; }
     }

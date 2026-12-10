@@ -7,11 +7,9 @@ using Snet.Yolo.Server.yolo.Models.Interfaces;
 
 namespace Snet.Yolo.Server;
 
-/// <summary>单图与联合验证共享一个短时会话，避免并发创建多份模型占用显存。</summary>
+/// <summary>单图与联合验证共享一个会话，避免并发创建多份模型占用显存。</summary>
 internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
 {
-    /// <summary>最后一次成功识别后保留会话的时长。</summary>
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(20);
     /// <summary>串行保护会话使用、替换和回收；定时回调只尝试进入。</summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
     /// <summary>提供单调时间戳和同一时基的定时器。</summary>
@@ -41,6 +39,7 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
         _create = create;
         _clock = clock;
         _timer = clock.CreateTimer(_ => ExpireIdle(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _settings.IdleTimeoutChanged += RefreshIdleTimeout;
     }
 
     /// <summary>仅当归属、模型登记、文件版本和执行设备一致时复用会话。</summary>
@@ -68,7 +67,7 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
             var snapshot = _settings.Current;
             var type = model.onnxType ?? OnnxType.ObjectDetection;
             var key = new SessionKey(model.owner, model.index, type, file.FullName, file.Length, file.LastWriteTimeUtc, snapshot.CacheKey);
-            if (_session is null || _key != key)
+            if (_session is null || _key != key || _clock.GetElapsedTime(_idleSince) >= TimeSpan.FromSeconds(snapshot.IdleTimeoutSeconds))
             {
                 await ReleaseSessionAsync().ConfigureAwait(false);
                 _session = new IdentityOperate(new IdentityData
@@ -83,7 +82,7 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
             if (result.Status)
             {
                 _idleSince = _clock.GetTimestamp();
-                _timer.Change(IdleTimeout, Timeout.InfiniteTimeSpan);
+                _timer.Change(TimeSpan.FromSeconds(_settings.Current.IdleTimeoutSeconds), Timeout.InfiniteTimeSpan);
             }
             else { await ReleaseSessionAsync().ConfigureAwait(false); }
             return result;
@@ -97,14 +96,25 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
     {
         // 若正在识别，调用方会在结束时重新计时；晚到的回调必须再次核对空闲时长。
         if (!_gate.Wait(0)) { return; }
-        try
-        {
-            if (_session is null) { return; }
-            var remaining = IdleTimeout - _clock.GetElapsedTime(_idleSince);
-            if (remaining <= TimeSpan.Zero) { DetachSession()?.Dispose(); }
-            else { _timer.Change(remaining, Timeout.InfiniteTimeSpan); }
-        }
+        try { RefreshIdleTimer(); }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>保存设置后按原有空闲起点重新计时，避免打断正在执行的识别。</summary>
+    private void RefreshIdleTimeout()
+    {
+        _gate.Wait();
+        try { RefreshIdleTimer(); }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>持有门锁时检查到期时间，尚未到期则重新安排回调。</summary>
+    private void RefreshIdleTimer()
+    {
+        if (_session is null) { return; }
+        var remaining = TimeSpan.FromSeconds(_settings.Current.IdleTimeoutSeconds) - _clock.GetElapsedTime(_idleSince);
+        if (remaining <= TimeSpan.Zero) { DetachSession()?.Dispose(); }
+        else { _timer.Change(remaining, Timeout.InfiniteTimeSpan); }
     }
 
     /// <summary>在门锁内摘除会话，向调用者移交唯一的释放责任。</summary>
@@ -127,6 +137,7 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
         {
             if (_disposed) { return; }
             _disposed = true;
+            _settings.IdleTimeoutChanged -= RefreshIdleTimeout;
             _timer.Dispose();
             DetachSession()?.Dispose();
         }
@@ -141,6 +152,7 @@ internal sealed class YoloValidationSessionCache : IDisposable, IAsyncDisposable
         {
             if (_disposed) { return; }
             _disposed = true;
+            _settings.IdleTimeoutChanged -= RefreshIdleTimeout;
             await _timer.DisposeAsync().ConfigureAwait(false);
             await ReleaseSessionAsync().ConfigureAwait(false);
         }

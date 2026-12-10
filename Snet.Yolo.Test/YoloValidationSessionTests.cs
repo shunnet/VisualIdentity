@@ -62,6 +62,7 @@ public sealed class YoloValidationSessionTests
         }, clock);
         var token = TestContext.Current.CancellationToken;
         var release = new TaskCompletionSource<OperateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        files.Settings.SaveIdleTimeout(20);
         var active = cache.RunAsync(files.Model, _ => release.Task, token);
         try
         {
@@ -87,6 +88,35 @@ public sealed class YoloValidationSessionTests
         await cache.DisposeAsync();
         Assert.Equal(1, providers[1].Disposals);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => cache.RunAsync(files.Model, Success, token));
+    }
+
+    /// <summary>默认两分钟仍复用同一个会话，缩短期限后按原空闲起点回收。</summary>
+    [Fact]
+    public async Task SavedIdleTimeoutAppliesToExistingSession()
+    {
+        using var files = new TestFiles();
+        var clock = new ManualClock();
+        var providers = new List<ProbeProvider>();
+        await using var cache = new YoloValidationSessionCache(files.Settings, (_, _) =>
+        {
+            var provider = new ProbeProvider("cpu");
+            providers.Add(provider);
+            return provider;
+        }, clock);
+        var token = TestContext.Current.CancellationToken;
+        await cache.RunAsync(files.Model, Success, token);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        cache.ExpireIdle();
+        await cache.RunAsync(files.Model, Success, token);
+        Assert.Equal(0, Assert.Single(providers).Disposals);
+
+        clock.Advance(TimeSpan.FromSeconds(10));
+        files.Settings.SaveIdleTimeout(5);
+        Assert.Equal(1, providers[0].Disposals);
+        await cache.RunAsync(files.Model, Success, token);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        cache.ExpireIdle();
+        Assert.Equal(1, providers[1].Disposals);
     }
 
     /// <summary>返回成功状态，使测试只观察会话生命周期。</summary>

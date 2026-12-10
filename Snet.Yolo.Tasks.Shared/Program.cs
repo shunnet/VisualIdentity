@@ -125,7 +125,9 @@ builder.Services.AddSingleton(provider =>
             return scope.ServiceProvider.GetRequiredService<Snet.Yolo.Tasks.Services.IAnomalibSessionOptionsFactory>().CreateSam(gpuId);
         }, supportsCuda);
 });
-builder.Services.AddSingleton(provider => new AnomalibOnnxInference(provider.GetRequiredService<Snet.Yolo.Tasks.Services.IAnomalibSessionOptionsFactory>()));
+builder.Services.AddSingleton(provider => new AnomalibOnnxInference(
+    provider.GetRequiredService<Snet.Yolo.Tasks.Services.IAnomalibSessionOptionsFactory>(),
+    provider.GetRequiredService<OnnxRuntimeSettingsStore>()));
 builder.Services.AddSingleton(provider => new YoloValidationService(
     provider.GetRequiredService<ManageOperate>(), provider.GetRequiredService<OnnxRuntimeSettingsStore>(),
     ExecutionProviderFactory.Create));

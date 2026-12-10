@@ -989,7 +989,7 @@ Tasks 使用 `Snet.Yolo.Tasks.Shared/appsettings.json`。训练代理位于 `Tra
 
 训练设备由 Python 检测和配置决定，与宿主安装 CPU/GPU ONNX Runtime 包不是同一件事。训练的 CUDA 12.8 与推理的 CUDA 13 在不同进程、不同目录中使用。Anomalib 环境会同时检查 Anomalib 与 ONNX Runtime 版本；依赖缺失或不匹配时重建共享 venv。Python 3.14 无法安装旧的 onnxruntime 1.23.2，当前改用提供对应 wheel 的 1.31.1。Tasks 的 ONNX CPU 设置不影响 Python GPU 训练。Tasks 验证使用设置页选中的 GPU，API 通过 `/api/runtime/hardware` 统一指定设备；这些不是多 GPU 训练配置。新配置下 PaDiM 输入过大可能在特征统计阶段耗尽显存，优先降低输入尺寸或改用 CPU，内存分配器选项不能增加物理显存。
 
-YOLO 验证、Anomalib 验证和联合验证都由 Tasks 进程内的 ONNX Runtime 执行。设置选择 NVIDIA GPU 后会启用 CUDA 执行提供程序，图中需要由 CPU 执行的算子仍可使用 CPU。Anomalib 验证与联合验证共用会话，切换模型时释放空闲的旧会话，原生推理失败时退役该会话，停止识别约 20 秒后释放其显存池。SAM 的独立 GPU 会话也会在空闲约 20 秒后释放，随后按需加载。CUDA 上下文在进程运行期间仍可能占用少量显存。
+YOLO 验证、Anomalib 验证和联合验证都由 Tasks 进程内的 ONNX Runtime 执行。设置选择 NVIDIA GPU 后会启用 CUDA 执行提供程序，图中需要由 CPU 执行的算子仍可使用 CPU。YOLO 验证与联合验证共用 YOLO 会话，Anomalib 验证与联合验证共用 Anomalib 会话。管理员可在 **设置 → ONNX Runtime 运算硬件 → 模型空闲回收时间（秒）** 统一配置，默认 3600 秒（1 小时），支持 1 至 86400 秒。每次识别完成后重新计时，到期释放空闲会话；切换模型或原生推理失败也会回收对应的旧会话。SAM 的独立 GPU 会话也会在空闲约 20 秒后释放，随后按需加载。CUDA 上下文在进程运行期间仍可能占用少量显存。
 
 ## 💡 ONNX 模型导出
 

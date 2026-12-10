@@ -670,6 +670,10 @@
   <data name="SettingsRuntimeNoGpu" xml:space="preserve"><value>No NVIDIA GPU was detected.</value></data>
   <data name="SettingsRuntimeScope" xml:space="preserve"><value>Applies to YOLO, Anomalib and joint validation for all users. SAM annotation and Python training keep their own device selections.</value></data>
   <data name="SettingsRuntimeApplyHint" xml:space="preserve"><value>Hardware settings are applied separately from appearance. New inference sessions use the saved device; sessions already running are not interrupted. CUDA is verified before saving, and failures retain the previous configuration.</value></data>
+  <data name="SettingsInferenceIdleTimeout" xml:space="preserve"><value>Model idle timeout (seconds)</value></data>
+  <data name="SettingsInferenceIdleApply" xml:space="preserve"><value>Apply idle timeout</value></data>
+  <data name="SettingsInferenceIdleHint" xml:space="preserve"><value>YOLO, Anomalib and joint validation share this timeout. The default is 3,600 seconds (1 hour). The model session is released after this time has elapsed since the last inference completed.</value></data>
+  <data name="SettingsInferenceIdleSaved" xml:space="preserve"><value>Model idle timeout saved</value></data>
   <data name="SettingsRuntimeApply" xml:space="preserve"><value>Apply inference hardware</value></data>
   <data name="SettingsRuntimeSaved" xml:space="preserve"><value>Inference hardware saved. New sessions will use the selected device.</value></data>
   <data name="SettingsRuntimeDetecting" xml:space="preserve"><value>Detecting GPU devices…</value></data>

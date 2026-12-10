@@ -3,14 +3,17 @@ namespace Snet.Yolo.Server.anomalib;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SkiaSharp;
+using Snet.Yolo.Server.inference;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
 /// <summary>复用已校验的 Anomalib 会话；空闲或出现原生执行错误时释放内存池。</summary>
 public sealed class AnomalibOnnxInference : IDisposable
 {
-    /// <summary>连续验证时复用会话，停止操作后及时归还显存。</summary>
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>Tasks 验证配置；独立宿主继续使用原有的短空闲期限。</summary>
+    private readonly OnnxRuntimeSettingsStore? _settings;
+    /// <summary>按最近一次保存的配置计算空闲期限。</summary>
+    private TimeSpan IdleTimeout => TimeSpan.FromSeconds(_settings?.Current.IdleTimeoutSeconds ?? 20);
     private readonly IAnomalibSessionOptionsFactory _optionsFactory;
     private readonly TimeProvider _clock;
     private readonly ITimer _idleTimer;
@@ -24,12 +27,23 @@ public sealed class AnomalibOnnxInference : IDisposable
     /// <summary>使用宿主的硬件配置创建具有空闲回收的推理服务。</summary>
     public AnomalibOnnxInference(IAnomalibSessionOptionsFactory optionsFactory) : this(optionsFactory, TimeProvider.System) { }
 
+    /// <summary>站点验证读取与 YOLO 相同的空闲回收设置。</summary>
+    /// <param name="optionsFactory">当前硬件配置对应的会话选项工厂。</param>
+    /// <param name="settings">三个验证页面共用的推理设置。</param>
+    public AnomalibOnnxInference(IAnomalibSessionOptionsFactory optionsFactory, OnnxRuntimeSettingsStore settings)
+        : this(optionsFactory, TimeProvider.System, settings) { }
+
     /// <summary>使用指定单调时钟计算空闲期限。</summary>
-    internal AnomalibOnnxInference(IAnomalibSessionOptionsFactory optionsFactory, TimeProvider clock)
+    /// <param name="optionsFactory">原生会话选项工厂。</param>
+    /// <param name="clock">与计时器使用同一时基的时钟。</param>
+    /// <param name="settings">可选的站点验证设置。</param>
+    internal AnomalibOnnxInference(IAnomalibSessionOptionsFactory optionsFactory, TimeProvider clock, OnnxRuntimeSettingsStore? settings = null)
     {
         _optionsFactory = optionsFactory;
         _clock = clock;
+        _settings = settings;
         _idleTimer = clock.CreateTimer(_ => ExpireIdleSessions(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        if (settings is not null) { settings.IdleTimeoutChanged += ExpireIdleSessions; }
     }
 
     /// <summary>加载图片、运行模型、提取异常区域并生成热图。</summary>
@@ -408,6 +422,7 @@ public sealed class AnomalibOnnxInference : IDisposable
     /// <summary>退役全部缓存；已有推理继续使用租约，结束后释放原生会话。</summary>
     public void Dispose()
     {
+        if (_settings is not null) { _settings.IdleTimeoutChanged -= ExpireIdleSessions; }
         RetireAll(dispose: true);
         _idleTimer.Dispose();
     }
@@ -450,7 +465,8 @@ public sealed class AnomalibOnnxInference : IDisposable
                 _sessions.Remove(other.Key);
                 if (Retire(other) is { } unused) { obsolete.Add(unused); }
             }
-            if (!_sessions.TryGetValue(key, out entry!) || entry.HardwareKey != snapshot.CacheKey)
+            if (!_sessions.TryGetValue(key, out entry!) || entry.HardwareKey != snapshot.CacheKey
+                || (entry.Users == 0 && _clock.GetElapsedTime(entry.IdleSince) >= IdleTimeout))
             {
                 if (entry is not null)
                 {
