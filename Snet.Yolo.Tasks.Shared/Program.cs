@@ -126,9 +126,9 @@ builder.Services.AddSingleton(provider =>
         }, supportsCuda);
 });
 builder.Services.AddSingleton(provider => new AnomalibOnnxInference(provider.GetRequiredService<Snet.Yolo.Tasks.Services.IAnomalibSessionOptionsFactory>()));
-builder.Services.AddScoped(provider => new YoloValidationService(
-    provider.GetRequiredService<ManageOperate>(),
-    path => provider.GetRequiredService<IExecutionProviderFactory>().Create(path)));
+builder.Services.AddSingleton(provider => new YoloValidationService(
+    provider.GetRequiredService<ManageOperate>(), provider.GetRequiredService<OnnxRuntimeSettingsStore>(),
+    ExecutionProviderFactory.Create));
 builder.Services.AddScoped<JointValidationService>();
 builder.Services.AddScoped<AnomalibVideoService>();
 builder.Services.AddSingleton<CudaRuntimeInstaller>();

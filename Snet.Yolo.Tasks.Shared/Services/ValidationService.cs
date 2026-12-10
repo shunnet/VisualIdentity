@@ -485,11 +485,20 @@ public sealed class ValidationService
     }
 
     /// <summary>本机推理（进程内 IdentityOperate，用法对齐 Api.Shared）。</summary>
-    public async Task<OperateResult> RunLocalAsync(OnnxData model, byte[] image, string paramJson)
+    public Task<OperateResult> RunLocalAsync(OnnxData model, byte[] image, string paramJson)
+        => RunLocalAsync(model, image, paramJson, CancellationToken.None);
+
+    /// <summary>校验当前用户并调用进程内识别服务；页面退出时可取消尚未开始的请求。</summary>
+    /// <param name="model">页面所选模型。</param>
+    /// <param name="image">本次识别的编码图片。</param>
+    /// <param name="paramJson">当前模型的识别参数。</param>
+    /// <param name="cancellationToken">页面生命周期令牌。</param>
+    /// <returns>本机识别结果。</returns>
+    public async Task<OperateResult> RunLocalAsync(OnnxData model, byte[] image, string paramJson, CancellationToken cancellationToken)
     {
         var dataType = model.onnxType ?? global::Snet.Yolo.Server.models.@enum.OnnxType.ObjectDetection;
         paramJson = WithDefaults(paramJson, dataType);
-        return await _serverValidation.IdentifyAsync(await _currentUser.GetRequiredUserNameAsync(), model.index, image, paramJson);
+        return await _serverValidation.IdentifyAsync(await _currentUser.GetRequiredUserNameAsync(), model.index, image, paramJson, cancellationToken);
     }
 
     /// <summary>为指定模型创建一个可重复处理多帧的推理会话。</summary>

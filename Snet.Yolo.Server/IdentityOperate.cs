@@ -46,7 +46,9 @@ namespace Snet.Yolo.Server
         private Snet.Yolo.Server.yolo.Yolo? _yolo;
         /// <summary>提供程序已交给 YOLO 模块，模块创建失败时也由模块工厂释放。</summary>
         private bool _providerTransferred;
+        /// <summary>保护单个识别器的推理和释放，排队时支持取消。</summary>
         private readonly SemaphoreSlim _runLock = new(1, 1);
+        /// <summary>首次开始释放时原子置位，阻止新请求进入会话。</summary>
         private int _disposeState;
 
         /// <summary>
@@ -89,6 +91,21 @@ namespace Snet.Yolo.Server
             };
         }
 
+        /// <summary>按原始分辨率解码并共享只读像素，供当前推理调用使用。</summary>
+        /// <param name="bytes">调用期间保持稳定的编码图像。</param>
+        /// <returns>持有像素引用的图像，由调用方释放。</returns>
+        private static SKImage DecodeInferenceImage(byte[] bytes)
+        {
+            using var bitmap = ImageDecoder.Decode(bytes);
+            // 推理只读取已摆正方向的像素，SKImage 可直接持有位图的像素引用。
+            bitmap.SetImmutable();
+            return SKImage.FromBitmap(bitmap);
+        }
+
+        /// <summary>在同一会话内串行执行识别，释放会话或调用方取消时可中断等待。</summary>
+        /// <param name="action">持有会话期间执行的强类型识别操作。</param>
+        /// <param name="token">本次请求的取消令牌。</param>
+        /// <returns>识别操作返回的状态及数据。</returns>
         private async Task<OperateResult> RunSerializedAsync(Func<CancellationToken, Task<OperateResult>> action, CancellationToken token)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
@@ -108,8 +125,7 @@ namespace Snet.Yolo.Server
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var bitmap = ImageDecoder.Decode(data.File);
-                using var image = SKImage.FromBitmap(bitmap);
+                using var image = DecodeInferenceImage(data.File);
                 var results = Init().RunClassification(image, data.Classes);
                 var resultData = results.ToClassificationResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
@@ -126,8 +142,7 @@ namespace Snet.Yolo.Server
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var bitmap = ImageDecoder.Decode(data.File);
-                using var image = SKImage.FromBitmap(bitmap);
+                using var image = DecodeInferenceImage(data.File);
                 var results = Init().RunObbDetection(image, data.Confidence, data.Iou);
                 var resultData = results.ToObbDetectionResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
@@ -144,8 +159,7 @@ namespace Snet.Yolo.Server
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var bitmap = ImageDecoder.Decode(data.File);
-                using var image = SKImage.FromBitmap(bitmap);
+                using var image = DecodeInferenceImage(data.File);
                 var results = Init().RunObjectDetection(image, data.Confidence, data.Iou);
                 var resultData = results.ToObjectDetectionResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
@@ -162,8 +176,7 @@ namespace Snet.Yolo.Server
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var bitmap = ImageDecoder.Decode(data.File);
-                using var image = SKImage.FromBitmap(bitmap);
+                using var image = DecodeInferenceImage(data.File);
                 var results = Init().RunPoseEstimation(image, data.Confidence, data.Iou);
                 var resultData = results.ToPoseEstimationResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);
@@ -180,8 +193,7 @@ namespace Snet.Yolo.Server
             await BegOperateAsync(effectiveToken);
             try
             {
-                using var bitmap = ImageDecoder.Decode(data.File);
-                using var image = SKImage.FromBitmap(bitmap);
+                using var image = DecodeInferenceImage(data.File);
                 var results = Init().RunSegmentation(image, data.Confidence, data.PixelConfidence, data.Iou);
                 var resultData = results.ToSegmentationResultData();
                 return await EndOperateAsync(true, resultData: resultData, token: effectiveToken);

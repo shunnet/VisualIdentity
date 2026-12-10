@@ -136,7 +136,10 @@ public sealed class DeepReviewRepairTests
         var jpeg = encoded.ToArray();
         using var stream = new MemoryStream();
         stream.Write(jpeg.AsSpan(0, 2)); stream.Write([255, 225, 0, 34]); stream.Write(exif); stream.Write(jpeg.AsSpan(2));
-        using var decoded = ImageDecoder.Decode(stream.ToArray());
+        var bytes = stream.ToArray();
+        using var decoded = ImageDecoder.Decode(bytes);
+        // 解码返回后调用方可以立即复用输入缓冲区；正向位图必须独立拥有像素。
+        Array.Clear(bytes);
         Assert.Equal(width, decoded.Width); Assert.Equal(height, decoded.Height);
         var corner = decoded.GetPixel(width / 4, height / 4);
         var expected = expectedCorner switch { "red" => SKColors.Red, "green" => SKColors.Lime, "blue" => SKColors.Blue, _ => SKColors.Yellow };

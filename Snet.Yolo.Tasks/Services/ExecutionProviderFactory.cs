@@ -25,9 +25,14 @@ internal sealed class ExecutionProviderFactory(OnnxRuntimeSettingsStore settings
     /// <summary>一次创建使用一个配置快照；CUDA 失败时不静默更换设备。</summary>
     /// <param name="modelPath">ONNX 模型绝对路径。</param>
     /// <returns>由识别调用方释放的执行提供程序。</returns>
-    public IExecutionProvider Create(string modelPath)
+    public IExecutionProvider Create(string modelPath) => Create(modelPath, settings.Current);
+
+    /// <summary>使用与会话缓存键相同的设备快照。</summary>
+    /// <param name="modelPath">已授权访问的 ONNX 文件路径。</param>
+    /// <param name="snapshot">创建会话时选用的设备配置。</param>
+    /// <returns>调用方拥有的 CPU 或 CUDA 提供程序。</returns>
+    internal static IExecutionProvider Create(string modelPath, OnnxRuntimeSettings snapshot)
     {
-        var snapshot = settings.Current;
         if (snapshot.Hardware == OnnxRuntimeHardware.Cpu) { return new CpuExecutionProvider(modelPath); }
         var reason = CudaRuntimeLibraries.TryPrepare(AppContext.BaseDirectory);
         if (reason is not null) { throw new InvalidOperationException("所选 CUDA 推理设备不可用：" + reason); }

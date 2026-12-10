@@ -785,7 +785,7 @@
       Snet.Model.data.OperateResult? lastResult = null;
       if (imageBytes is not null)
       {
-        lastResult = await Valid.RunLocalAsync(model, imageBytes, json);
+        lastResult = await Valid.RunLocalAsync(model, imageBytes, json, _lifetimeCts.Token);
         detections.AddRange(ParseDetections(lastResult));
       }
       if (lastResult is null) { return; }
@@ -815,9 +815,18 @@
       else { AddLog("IdentifyReturned", detail: lastResult.Message ?? ""); }
       _needsRedraw = !_selectedImage.IsVideo;
     }
-    catch (TaskCanceledException) { _log.Add(new LocalizedLog(null, Array.Empty<object>(), Literal: "ERR 视频抽帧超时，请确认视频可正常播放后重试")); }
+    catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) { return; }
     catch (Exception ex) { _log.Add(new LocalizedLog(null, Array.Empty<object>(), Literal: "ERR " + ex.Message)); }
-    finally { stopwatch.Stop(); AddLog("IdentificationTotalTime", new object[] { stopwatch.ElapsedMilliseconds }); _identifying = false; StateHasChanged(); }
+    finally
+    {
+      stopwatch.Stop();
+      _identifying = false;
+      if (!_lifetimeCts.IsCancellationRequested)
+      {
+        AddLog("IdentificationTotalTime", new object[] { stopwatch.ElapsedMilliseconds });
+        StateHasChanged();
+      }
+    }
   }
 
   /// <summary>关闭视频重复识别提示弹窗。</summary>

@@ -6,25 +6,35 @@ namespace Snet.Yolo.Server.handler;
 public static class ImageDecoder
 {
     /// <summary>解码本地图片并摆正方向。</summary>
+    /// <param name="path">本地编码图片路径。</param>
+    /// <returns>已校正方向的位图，由调用方释放。</returns>
     public static SKBitmap Decode(string path)
     {
         using var codec = SKCodec.Create(path) ?? throw new InvalidDataException("无法解码图片。");
         return Decode(codec);
     }
 
-    /// <summary>解码图片字节并摆正方向。</summary>
+    /// <summary>同步读取调用方的编码数据，解码期间借用输入数组并校正 EXIF 方向。</summary>
+    /// <param name="bytes">完整的编码图片；调用返回前应保持数组内容不变。</param>
+    /// <returns>拥有独立像素内存的位图，由调用方释放。</returns>
+    /// <exception cref="InvalidDataException">无法识别编码格式或解码像素。</exception>
     public static SKBitmap Decode(byte[] bytes)
     {
-        using var data = SKData.CreateCopy(bytes);
-        using var codec = SKCodec.Create(data) ?? throw new InvalidDataException("无法解码图片。");
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException("无法解码图片。");
         return Decode(codec);
     }
 
     /// <summary>由编码器读取 EXIF 旋转或镜像，返回调用方负责释放的位图。</summary>
+    /// <param name="codec">由调用方持有的解码器。</param>
+    /// <returns>保留原始分辨率的正向位图。</returns>
     public static SKBitmap Decode(SKCodec codec)
         => Decode(codec, 0);
 
     /// <summary>限制解码后最长边；JPEG 优先使用原生缩小解码，再摆正 EXIF 方向。0 表示保留原尺寸。</summary>
+    /// <param name="codec">借用的图片解码器。</param>
+    /// <param name="maximumEdge">解码后允许的最长边像素数；非正值保留原尺寸。</param>
+    /// <returns>已校正方向并满足尺寸限制的位图，由调用方释放。</returns>
     public static SKBitmap Decode(SKCodec codec, int maximumEdge)
     {
         var info = codec.Info;
