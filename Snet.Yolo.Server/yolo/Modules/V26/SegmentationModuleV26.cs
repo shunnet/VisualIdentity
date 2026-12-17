@@ -110,13 +110,15 @@ namespace Snet.Yolo.Server.yolo.Modules.V26
 
             int validBoxCount = 0;
             var rowCount = ortSpan.Length / _predictions;
-            var boxes = ArrayPool<ObjectResult>.Shared.Rent(rowCount);
+
             MaskWeights32 maskWeights = default;
 
             var expectedMaskValues = checked(_outputShapeMaskChannels * _maskWidth * _maskHeight);
             if (ortSpan1.Length < expectedMaskValues)
                 throw new YoloDotNetModelException("The segmentation mask tensor is shorter than its declared shape.");
 
+            // 校验成功后再租用，异常路径也必须归还候选缓冲区。
+            var boxes = ArrayPool<ObjectResult>.Shared.Rent(rowCount);
             try
             {
                 for (var row = 0; row < rowCount; row++)

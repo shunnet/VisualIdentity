@@ -74,7 +74,7 @@ namespace Snet.Yolo.Server.yolo.Modules.RTDETR
             int validBoxCount = 0;
 
             // Rent a sufficiently large array from the pool
-            var boxes = ArrayPool<ObjectResult>.Shared.Rent(_attributes * _predictions);
+            var boxes = ArrayPool<ObjectResult>.Shared.Rent(_predictions);
 
             // RT-DETR outputs detections in the format:
             // [x, y, w, h, class_0_score, class_1_score, ..., class_N_score]
@@ -158,7 +158,7 @@ namespace Snet.Yolo.Server.yolo.Modules.RTDETR
             finally
             {
                 // Return the rented array to the pool
-                ArrayPool<ObjectResult>.Shared.Return(boxes, false);
+                ArrayPool<ObjectResult>.Shared.Return(boxes, clearArray: true);
             }
         }
 

@@ -9,7 +9,6 @@ using Snet.Yolo.Server.yolo.Extensions;
 using Snet.Yolo.Server.yolo.Handlers;
 using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Server.yolo.Utils;
-using Snet.Yolo.Server.yolo.Video.Services;
 using System.Buffers;
 using System.Data;
 using System.Runtime.CompilerServices;
@@ -60,8 +59,6 @@ namespace Snet.Yolo.Server.yolo.Core
             _imageInfo = new SKImageInfo(_modelInputWidth, _modelInputHeight, format, SKAlphaType.Opaque);
 
             _pinnedMemoryPool = new PinnedMemoryBufferPool(_imageInfo);
-
-            FrameSaveService.Start();
         }
 
         /// <summary>

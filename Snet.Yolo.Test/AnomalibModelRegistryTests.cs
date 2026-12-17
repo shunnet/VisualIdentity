@@ -144,12 +144,17 @@ public sealed class AnomalibModelRegistryTests
     }
 
     /// <summary>导入有效 ONNX 包后，名称、描述和类型可持久读取，下载与删除仍可使用。</summary>
-    [Fact]
-    public async Task ImportAsync_ValidPackage_PersistsMetadata()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportAsync_ValidPackage_PersistsMetadata(bool longPath)
     {
         var owner = "registry-import-valid-" + Guid.NewGuid().ToString("N");
-        var ownerRoot = Path.Combine(AppContext.BaseDirectory, "train", "anomalib", UserStoragePath.Segment(owner));
-        var registry = new AnomalibModelRegistry();
+        // 深目录覆盖原生加载器的 MAX_PATH 限制，默认目录仍验证宿主的实际路径。
+        var testRoot = longPath ? Directory.CreateTempSubdirectory("snet-onnx-").FullName : null;
+        var storage = testRoot is null ? null : Path.Combine(testRoot, new string('a', 120), new string('b', 120));
+        var ownerRoot = Path.Combine(storage ?? Path.Combine(AppContext.BaseDirectory, "train", "anomalib"), UserStoragePath.Segment(owner));
+        var registry = new AnomalibModelRegistry(storage);
         // 由 ONNX helper 生成的最小四输出模型，只有常量节点，不依赖外部权重。
         var modelBytes = Convert.FromBase64String("CAg6uAMKMRIKcHJlZF9zY29yZSIIQ29uc3RhbnQqGQoFdmFsdWUqDQgBEAEiBM3MzD1CAXOgAQQKLhIKcHJlZF9sYWJlbCIIQ29uc3RhbnQqFgoFdmFsdWUqCggBEAkqAQBCAWygAQQKchILYW5vbWFseV9tYXAiCENvbnN0YW50KlkKBXZhbHVlKk0IAQgECAQQASJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEIBbaABBApAEglwcmVkX21hc2siCENvbnN0YW50KikKBXZhbHVlKh0IAQgECAQQCSoQAAAAAAAAAAAAAAAAAAAAAEIBcKABBBIEdGVzdFofCgVpbnB1dBIWChQIARIQCgIIAQoCCAMKAgggCgIIIGIYCgpwcmVkX3Njb3JlEgoKCAgBEgQKAggBYhgKCnByZWRfbGFiZWwSCgoICAkSBAoCCAFiIQoLYW5vbWFseV9tYXASEgoQCAESDAoCCAEKAggECgIIBGIfCglwcmVkX21hc2sSEgoQCAkSDAoCCAEKAggECgIIBEIECgAQDQ==");
         try
@@ -178,7 +183,11 @@ public sealed class AnomalibModelRegistryTests
             Assert.True(await registry.DeleteAsync(owner, listed.ProjectId, listed.RunId));
             Assert.Empty(await registry.ListAsync(owner));
         }
-        finally { if (Directory.Exists(ownerRoot)) { TestFileCleanup.DeleteDirectory(ownerRoot); } }
+        finally
+        {
+            var cleanup = testRoot ?? ownerRoot;
+            if (Directory.Exists(cleanup)) TestFileCleanup.DeleteDirectory(cleanup);
+        }
     }
 
     /// <summary>生成满足格式约定且摘要由测试内容决定的 Anomalib 清单。</summary>

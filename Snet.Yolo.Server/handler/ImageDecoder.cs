@@ -10,6 +10,13 @@ public static class ImageDecoder
     /// <returns>已校正方向的位图，由调用方释放。</returns>
     public static SKBitmap Decode(string path)
     {
+        // Windows 原生文件接口可能拒绝长路径。让 .NET 打开文件并按流解码，避免复制整张编码图片。
+        if (OperatingSystem.IsWindows() && Path.GetFullPath(path).Length >= 260)
+        {
+            using var stream = File.OpenRead(path);
+            using var streamCodec = SKCodec.Create(stream) ?? throw new InvalidDataException("无法解码图片。");
+            return Decode(streamCodec);
+        }
         using var codec = SKCodec.Create(path) ?? throw new InvalidDataException("无法解码图片。");
         return Decode(codec);
     }

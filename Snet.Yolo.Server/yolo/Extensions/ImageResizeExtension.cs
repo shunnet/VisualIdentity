@@ -45,7 +45,7 @@ namespace Snet.Yolo.Server.yolo.Extensions
                 ValidateRoi(roi, skBitmap.Width, skBitmap.Height);
                 image = roi.HasValue
                     ? YoloCore.CropToRoi(skBitmap, (SKRectI)roi)
-                    : SKImage.FromPixels(skBitmap.Info, skBitmap.GetPixels());
+                    : SKImage.FromPixels(skBitmap.Info, skBitmap.GetPixels(), skBitmap.RowBytes);
 
                 createdImage = true;
             }
@@ -73,6 +73,8 @@ namespace Snet.Yolo.Server.yolo.Extensions
             {
                 if (createdImage || roi.HasValue)
                     image.Dispose();
+                // FromPixels 借用源位图的像素，绘制完成前必须保持其存活。
+                GC.KeepAlive(img);
             }
         }
 
@@ -105,7 +107,7 @@ namespace Snet.Yolo.Server.yolo.Extensions
                 ValidateRoi(roi, skBitmap.Width, skBitmap.Height);
                 image = roi.HasValue
                     ? YoloCore.CropToRoi(skBitmap, (SKRectI)roi)
-                    : SKImage.FromPixels(skBitmap.Info, skBitmap.GetPixels());
+                    : SKImage.FromPixels(skBitmap.Info, skBitmap.GetPixels(), skBitmap.RowBytes);
 
                 createdImage = true;
             }
@@ -156,6 +158,8 @@ namespace Snet.Yolo.Server.yolo.Extensions
             {
                 if (createdImage || roi.HasValue)
                     image.Dispose();
+                // FromPixels 借用源位图的像素，绘制完成前必须保持其存活。
+                GC.KeepAlive(img);
             }
         }
 

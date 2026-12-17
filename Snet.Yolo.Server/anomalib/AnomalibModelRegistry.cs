@@ -2,6 +2,7 @@
 
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using Snet.Yolo.Server.inference;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -285,7 +286,7 @@ public sealed class AnomalibModelRegistry
     /// <summary>以 CPU 加载 ONNX 并核对输入及四个输出，避免导入不可用或错配的模型。</summary>
     private static void ValidateOnnxContract(string path, AnomalibModelManifest manifest)
     {
-        using var session = new InferenceSession(path);
+        using var session = new InferenceSession(OnnxModelPath.ForRuntime(path));
         if (!session.InputMetadata.TryGetValue(manifest.Input.Name, out var input)
             || input.ElementDataType != TensorElementType.Float
             || input.Dimensions.Length != 4

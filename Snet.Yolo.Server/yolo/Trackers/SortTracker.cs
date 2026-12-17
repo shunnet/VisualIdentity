@@ -45,6 +45,10 @@ namespace Snet.Yolo.Server.yolo.Trackers
         /// </remarks>
         public void UpdateTracker<T>(List<T> detections) where T : IDetection
         {
+            // 仅旧轨迹累加未命中帧数。匹配成功会归零，新轨迹从零开始。
+            foreach (var track in _trackedObjects.Values)
+                track.Age++;
+
             // If there is nothing to track, no further processing needed...
             if (detections.Count == 0)
             {
@@ -57,7 +61,7 @@ namespace Snet.Yolo.Server.yolo.Trackers
                 trackedObject.KalmanPredict();
 
             // Get previous boundingboxes based on previous _trackCounter
-            var activeTracks = _trackedObjects.Where(x => x.Value.Age <= _maxAge).ToList();
+            var activeTracks = _trackedObjects.ToList();
 
             // Update existing tracked objects and add new untracked objects.
             if (activeTracks.Count > 0)
@@ -120,8 +124,6 @@ namespace Snet.Yolo.Server.yolo.Trackers
         {
             foreach (var track in _trackedObjects.ToList())
             {
-                track.Value.Age++;
-
                 if (track.Value.Age > _maxAge)
                 {
                     _trackedObjects.Remove(track.Key);

@@ -54,7 +54,7 @@ public abstract class OnnxExecutionProvider : IExecutionProvider, IDisposable
         // 按调用方提供的内存模型或文件路径创建同一种硬件会话。
         _session = (model is byte[] modelBytes)
             ? new InferenceSession(modelBytes, options)
-            : new InferenceSession((string)model, options);
+            : new InferenceSession(OnnxModelPath.ForRuntime((string)model), options);
 
         try
         {

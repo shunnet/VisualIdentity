@@ -228,7 +228,7 @@ public sealed class AnomalibOnnxInference : IDisposable
             }
         }
         using var options = factory.Create();
-        var session = new InferenceSession(onnxPath, options);
+        var session = new InferenceSession(OnnxModelPath.ForRuntime(onnxPath), options);
         try
         {
             if (!session.InputMetadata.TryGetValue(manifest.Input.Name, out var input)
@@ -271,26 +271,31 @@ public sealed class AnomalibOnnxInference : IDisposable
             var destination = SKRect.Create((input.Width - width) / 2f, (input.Height - height) / 2f, width, height);
             canvas.DrawBitmap(source, destination, new SKSamplingOptions(SKFilterMode.Linear));
         }
-        var pixels = target.Pixels;
+        // 目标位图固定为 RGBA8888，直接按行读取，避免复制整幅 SKColor 数组。
+        var pixels = target.GetPixelSpan();
         var tensor = input.Layout == AnomalibTensorLayout.Nchw
             ? new DenseTensor<float>([1, 3, input.Height, input.Width])
             : new DenseTensor<float>([1, input.Height, input.Width, 3]);
+        // 使用连续缓冲区写入，避免每个通道通过 params 索引器分配坐标数组。
+        var values = tensor.Buffer.Span;
+        var plane = checked(input.Width * input.Height);
         var divisor = input.ValueRange == AnomalibValueRange.ZeroToOne ? 255f : 1f;
         for (var y = 0; y < input.Height; y++)
         {
             for (var x = 0; x < input.Width; x++)
             {
-                var pixel = pixels[y * input.Width + x];
+                var pixel = y * target.RowBytes + x * 4;
                 for (var channel = 0; channel < 3; channel++)
                 {
                     var index = input.ColorSpace == AnomalibColorSpace.Bgr ? 2 - channel : channel;
-                    var value = (index == 0 ? pixel.Red : index == 1 ? pixel.Green : pixel.Blue) / divisor;
+                    var value = pixels[pixel + index] / divisor;
                     if (!input.NormalizationEmbedded && input.Mean is not null && input.Std is not null)
                     {
                         value = (value - input.Mean[index]) / input.Std[index];
                     }
-                    if (input.Layout == AnomalibTensorLayout.Nchw) { tensor[0, channel, y, x] = value; }
-                    else { tensor[0, y, x, channel] = value; }
+                    var position = y * input.Width + x;
+                    values[input.Layout == AnomalibTensorLayout.Nchw
+                        ? channel * plane + position : position * 3 + channel] = value;
                 }
             }
         }

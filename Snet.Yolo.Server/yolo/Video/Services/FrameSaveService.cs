@@ -9,17 +9,12 @@ namespace Snet.Yolo.Server.yolo.Video.Services
 {
     internal static class FrameSaveService
     {
-        private static readonly BlockingCollection<(byte[] frameBytes, string fileName)> _frameQueue;
-        private static CancellationTokenSource _cancellationTokenSource = default!;
-        private static Task _backgroundTask = default!;
+        // 每次启动独占一条有界队列。关闭后旧消费者不会取走新一代的帧。
+        private static BlockingCollection<(byte[] frameBytes, string fileName)>? _frameQueue;
+        private static Task _backgroundTask = Task.CompletedTask;
         private static readonly object _lifecycleLock = new();
         private static Exception? _lastError;
         private static bool _isRunning;
-
-        static FrameSaveService()
-        {
-            _frameQueue = new BlockingCollection<(byte[] frameBytes, string fileName)>(100);
-        }
 
         /// <summary>
         /// Add SKBitmap to queue
@@ -63,97 +58,74 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             Enqueue(encodedBytes, fileName);
         }
 
+        /// <summary>显式启动或在首张图片入队时启动；不让预取消的任务跳过清理逻辑。</summary>
         public static void Start()
         {
             lock (_lifecycleLock)
             {
-                if (_isRunning)
-                    return;
-
+                if (_isRunning) return;
+                var queue = new BlockingCollection<(byte[] frameBytes, string fileName)>(100);
                 _lastError = null;
-                _cancellationTokenSource = new CancellationTokenSource();
+                _frameQueue = queue;
                 _isRunning = true;
-                var owner = _cancellationTokenSource;
-                _backgroundTask = Task.Run(() => ProcessQueue(owner), owner.Token);
+                _backgroundTask = Task.Run(() => ProcessQueue(queue));
             }
         }
 
+        /// <summary>停止接收新帧，给已接受的写入留出完成时间。等待期间不占用生命周期锁。</summary>
         private static void Stop()
         {
-            Task? task;
-            CancellationTokenSource? cancellation;
+            Task worker;
             lock (_lifecycleLock)
             {
-                if (!_isRunning)
-                    return;
-
-                task = _backgroundTask;
-                cancellation = _cancellationTokenSource;
-                cancellation.Cancel();
+                if (!_isRunning) return;
+                _frameQueue!.CompleteAdding();
+                worker = _backgroundTask;
             }
 
-            try
+            if (!worker.Wait(TimeSpan.FromSeconds(5)))
             {
-                if (!task.Wait(TimeSpan.FromSeconds(5)))
-                    Volatile.Write(ref _lastError, new TimeoutException("Timed out while stopping the frame-save worker."));
-                else
-                    while (_frameQueue.TryTake(out _)) { }
-            }
-            catch (AggregateException ex) when (ex.InnerExceptions.All(error => error is OperationCanceledException))
-            {
-                // Cancellation is the expected shutdown path.
+                lock (_lifecycleLock)
+                    if (ReferenceEquals(worker, _backgroundTask) && _isRunning)
+                        _lastError = new TimeoutException("Timed out while stopping the frame-save worker.");
             }
         }
 
-        private static void ProcessQueue(CancellationTokenSource owner)
+        /// <summary>消费线程负责唯一一次释放队列，并将写盘失败报告给后续调用方。</summary>
+        private static void ProcessQueue(BlockingCollection<(byte[] frameBytes, string fileName)> queue)
         {
+            Exception? failure = null;
             try
             {
-                foreach (var (imageBytes, fileName) in _frameQueue.GetConsumingEnumerable(owner.Token))
-                {
+                foreach (var (imageBytes, fileName) in queue.GetConsumingEnumerable())
                     WriteFrameToFile(fileName, imageBytes);
-                }
             }
-            catch (OperationCanceledException)
-            {
-                // Exit gracefully.
-            }
-            catch (Exception ex)
-            {
-                lock (_lifecycleLock)
-                {
-                    if (ReferenceEquals(_cancellationTokenSource, owner))
-                        _lastError = ex;
-                }
-            }
+            catch (Exception error) { failure = error; }
             finally
             {
                 lock (_lifecycleLock)
                 {
-                    if (ReferenceEquals(_cancellationTokenSource, owner))
-                    {
-                        _isRunning = false;
-                        _cancellationTokenSource = default!;
-                    }
+                    _lastError = failure;
+                    _isRunning = false;
+                    _frameQueue = null;
+                    queue.Dispose();
                 }
-
-                owner.Dispose();
             }
         }
 
-        /// <summary>Queues an encoded frame without allowing an unhealthy worker to block inference indefinitely.</summary>
+        /// <summary>入队与关闭互斥，满载时限制等待，避免推理线程无限阻塞。</summary>
         private static void Enqueue(byte[] encodedBytes, string fileName)
         {
             lock (_lifecycleLock)
             {
                 if (_lastError is not null)
                     throw new YoloDotNetException("The frame-save worker stopped after an I/O failure.", _lastError);
-                if (!_isRunning)
-                    throw new InvalidOperationException("The frame-save service is not running.");
+                if (!_isRunning) Start();
+                if (_frameQueue!.IsAddingCompleted)
+                    throw new InvalidOperationException("The frame-save service is stopping.");
+                if (!_frameQueue.TryAdd((encodedBytes, fileName), millisecondsTimeout: 100))
+                    throw new YoloDotNetException("The frame-save queue is full.");
             }
-
-            if (!_frameQueue.TryAdd((encodedBytes, fileName), millisecondsTimeout: 100))
-                throw new YoloDotNetException("The frame-save queue is full.");
         }
 
         /// <summary>Writes one encoded frame and truncates any previous file contents.</summary>
@@ -172,6 +144,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             fileStream.Write(imageBytes);
         }
 
+        /// <summary>停止当前批次。下一次入队将创建独立的新批次。</summary>
         public static void DisposeStaticFrameQueue()
         {
             Stop();

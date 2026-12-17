@@ -374,6 +374,7 @@ namespace Snet.Yolo.Server.yolo.Extensions
         /// <returns>Ordered list of contour points.</returns>
         internal static List<SKPoint> ExtractOrderedContourPoints(byte[] packedMask, int width, int height, int maxPoints = 100)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPoints);
             if (packedMask.Length == 0)
                 return [];
 
@@ -491,6 +492,7 @@ namespace Snet.Yolo.Server.yolo.Extensions
         /// <returns>Array of contour points in absolute image coordinates, or empty array if no mask data.</returns>
         public static SKPoint[] GetContourPoints(this Segmentation segmentation, int maxPoints = 100)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPoints);
             if (segmentation.BitPackedPixelMask.Length == 0)
                 return [];
 
@@ -1213,7 +1215,7 @@ namespace Snet.Yolo.Server.yolo.Extensions
         /// <returns>A Gray8 buffer containing zero or 255 for each pixel.</returns>
         public static byte[] UnpackPixelMaskToByteArray(this byte[] packedMask, int width, int height)
         {
-            int totalPixels = width * height;
+            var totalPixels = ValidatePackedMask(packedMask, width, height, 1);
             byte[] unpacked = new byte[totalPixels];
 
             for (int i = 0; i < totalPixels; i++)
@@ -1230,6 +1232,19 @@ namespace Snet.Yolo.Server.yolo.Extensions
             return unpacked;
         }
 
+        /// <summary>分配或访问原生像素前同时验证尺寸、目标字节数及最后一个有效位。</summary>
+        private static int ValidatePackedMask(byte[] mask, int width, int height, int bytesPerPixel)
+        {
+            ArgumentNullException.ThrowIfNull(mask);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+            var pixels = checked(width * height);
+            _ = checked(pixels * bytesPerPixel);
+            if (mask.Length < (pixels - 1) / 8 + 1)
+                throw new ArgumentException("Packed mask is shorter than the declared image.", nameof(mask));
+            return pixels;
+        }
+
         /// <summary>Expands a bit-packed segmentation mask into a BGRA bitmap.</summary>
         /// <param name="packedMask">The bit-packed mask.</param>
         /// <param name="width">The mask width.</param>
@@ -1237,14 +1252,8 @@ namespace Snet.Yolo.Server.yolo.Extensions
         /// <returns>A bitmap whose alpha channel represents the mask.</returns>
         unsafe public static SKBitmap UnpackToBitmap(this byte[] packedMask, int width, int height)
         {
-            // Create a bitmap for the pixelmask
+            var totalPixels = ValidatePackedMask(packedMask, width, height, 4);
             var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-
-            if (packedMask.Length == 0)
-                return bitmap;
-
-            // Caclulate total pixels
-            var totalPixels = width * height;
 
             // Get direct access to the bitmap pixels for faster drawing
             byte* ptr = (byte*)bitmap.GetPixels().ToPointer();

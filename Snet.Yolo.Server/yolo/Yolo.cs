@@ -22,6 +22,8 @@ namespace Snet.Yolo.Server.yolo
         private FFmpegService? _ffmpegService;
         private readonly object _videoLock = new();
         private int _disposed;
+        private int _modelDisposed;
+        private bool _videoRunning;
         #endregion
 
         #region Public Fields
@@ -217,6 +219,13 @@ namespace Snet.Yolo.Server.yolo
 
             lock (_videoLock)
             {
+                // 构造期间可能已启动处理或关闭模型，禁止替换仍在运行的服务。
+                if (_disposed != 0 || _videoRunning)
+                {
+                    replacement.Dispose();
+                    ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                    throw new InvalidOperationException("Stop video processing before replacing the video source.");
+                }
                 _ffmpegService?.Dispose();
                 _ffmpegService = replacement;
             }
@@ -242,7 +251,20 @@ namespace Snet.Yolo.Server.yolo
         /// Starts decoding and processing video frames from the initialized video stream.
         /// </summary>
         public void StartVideoProcessing()
-            => GetVideoService().Start();
+        {
+            FFmpegService service;
+            lock (_videoLock)
+            {
+                service = GetVideoService();
+                if (_videoRunning) throw new InvalidOperationException("Video processing is already active.");
+                _videoRunning = true;
+            }
+            try { service.Start(); }
+            finally
+            {
+                lock (_videoLock) _videoRunning = false;
+            }
+        }
 
         /// <summary>
         /// Stops video frame processing and releases resources associated with the video stream.
@@ -282,17 +304,25 @@ namespace Snet.Yolo.Server.yolo
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            _detection.Dispose();
-
+            FFmpegService? video;
             lock (_videoLock)
             {
-                _ffmpegService?.Dispose();
+                video = _ffmpegService;
                 _ffmpegService = null;
             }
 
-            options.ExecutionProvider?.Dispose();
-
+            // 释放请求可来自当前帧回调本身。由视频服务在最后一个回调结束后交还模型。
+            if (video is null) DisposeModel();
+            else video.DisposeAfterRun(DisposeModel);
             GC.SuppressFinalize(this);
+        }
+
+        /// <summary>模型与执行提供程序仅释放一次，并保证异常时也回收原生会话。</summary>
+        private void DisposeModel()
+        {
+            if (Interlocked.Exchange(ref _modelDisposed, 1) != 0) return;
+            try { _detection.Dispose(); }
+            finally { options.ExecutionProvider?.Dispose(); }
         }
 
         #endregion

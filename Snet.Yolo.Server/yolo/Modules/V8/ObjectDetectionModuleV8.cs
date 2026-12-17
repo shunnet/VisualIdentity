@@ -105,6 +105,10 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
                     float w = ortSpan[i + _attribute2];
                     float h = ortSpan[i + _attribute3];
 
+                    if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(w) || !float.IsFinite(h) ||
+                        !float.IsFinite(bestConfidence) || w <= 0 || h <= 0)
+                        continue;
+
                     int xMin, yMin, xMax, yMax;
 
                     // Bounding box calculations are based on how the input image was resized
@@ -127,17 +131,25 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
                         // Manual clamping is faster than Math.Clamp in tight loops
 
                         int val = (int)((x - halfW - xPad) / xGain);
-                        xMin = val < 0 ? 0 : (val > width - 1 ? width - 1 : val);
+                        xMin = val < 0 ? 0 : (val > width ? width : val);
 
                         int valY = (int)((y - halfH - yPad) / yGain);
-                        yMin = valY < 0 ? 0 : (valY > height - 1 ? height - 1 : valY);
+                        yMin = valY < 0 ? 0 : (valY > height ? height : valY);
 
                         int valXMax = (int)((x + halfW - xPad) / xGain);
-                        xMax = valXMax < 0 ? 0 : (valXMax > width - 1 ? width - 1 : valXMax);
+                        xMax = valXMax < 0 ? 0 : (valXMax > width ? width : valXMax);
 
                         int valYMax = (int)((y + halfH - yPad) / yGain);
-                        yMax = valYMax < 0 ? 0 : (valYMax > height - 1 ? height - 1 : valYMax);
+                        yMax = valYMax < 0 ? 0 : (valYMax > height ? height : valYMax);
                     }
+
+                    // SKRectI 的右、下边界为开区间；只保留与原图有正面积交集的框。
+                    xMin = Math.Max(0, xMin);
+                    yMin = Math.Max(0, yMin);
+                    xMax = Math.Min(width, xMax);
+                    yMax = Math.Min(height, yMax);
+                    if (xMin >= xMax || yMin >= yMax)
+                        continue;
 
                     // Unscaled coordinates for resized input image
                     var sxMin = (int)(x - w / 2);
@@ -167,7 +179,7 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
             }
             finally
             {
-                ArrayPool<ObjectResult>.Shared.Return(boxes, false);
+                ArrayPool<ObjectResult>.Shared.Return(boxes, clearArray: true);
             }
         }
 

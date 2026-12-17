@@ -38,7 +38,8 @@ namespace Snet.Yolo.Server.yolo.Video.Services
         public readonly VideoOptions _videoOptions = default!;
         private readonly YoloOptions _yoloOptions;
         private readonly object _lifecycleLock = new();
-        private readonly ManualResetEventSlim _runCompleted = new(initialState: true);
+        private TaskCompletionSource _runCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Action? _afterRelease;
         private CancellationTokenSource? _cts;
         private int _disposed;
 
@@ -55,6 +56,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             if (!EnsureToolIsInstalled(FFPROBE) || !EnsureToolIsInstalled(FFMPEG))
                 throw new YoloDotNetToolException("FFmpeg and FFprobe must both execute successfully.");
 
+            _runCompleted.SetResult();
             _videoOptions = options;
             _yoloOptions = yoloOptions;
 
@@ -152,13 +154,8 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                 "-show_entries",        "stream=width,height,r_frame_rate,duration",
                 "-hide_banner",         videoPath]);
 
-            ffprobe.Start();
 
-            // Read standard output and error synchronously
-            string output = ffprobe.StandardOutput.ReadToEnd();
-            string error = ffprobe.StandardError.ReadToEnd();
-
-            ffprobe.WaitForExit();
+            var (output, _) = ReadProcessOutput(ffprobe, TimeSpan.FromSeconds(10));
 
             using var doc = JsonDocument.Parse(output);
 
@@ -344,7 +341,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
 
                 cancellation = new CancellationTokenSource();
                 _cts = cancellation;
-                _runCompleted.Reset();
+                _runCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
             try
@@ -353,25 +350,47 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             }
             finally
             {
+                bool release;
                 lock (_lifecycleLock)
                 {
                     cancellation.Dispose();
-                    if (ReferenceEquals(_cts, cancellation))
-                        _cts = null;
-                    _runCompleted.Set();
+                    _cts = null;
+                    release = _disposed != 0;
+                    _runCompleted.TrySetResult();
                 }
+                if (release) ReleaseResources();
             }
         }
 
+        /// <summary>终止阻塞管道读取，帧和模型仍由运行线程持有直到回调退出。</summary>
         public void Stop()
         {
             lock (_lifecycleLock)
-                _cts?.Cancel();
+            {
+                if (_cts is null) return;
+                if (_cts.IsCancellationRequested) return;
+                _cts.Cancel();
+                TryTerminate(_ffmpegDecode);
+                // 正常关闭输入管道让编码器写完文件尾。仅在阻塞写入无法返回时强制终止。
+                if (_ffmpegEncode is not null)
+                    _ = TerminateStalledEncoderAsync(_runCompleted.Task);
+            }
+        }
+
+        /// <summary>以本轮完成信号区分重启后的新进程，避免旧定时器误终止下一轮。</summary>
+        private async Task TerminateStalledEncoderAsync(Task completion)
+        {
+            try { await completion.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                lock (_lifecycleLock)
+                    if (!completion.IsCompleted) TryTerminate(_ffmpegEncode);
+            }
         }
 
         private void Run(CancellationToken cancellationToken)
         {
-            var frameSize = _videoTargetWidth * _videoTargetHeight * 4;
+            var frameSize = checked(_videoTargetWidth * _videoTargetHeight * 4);
             var buffer = ArrayPool<byte>.Shared.Rent(frameSize); // Rent from pool
 
             try
@@ -380,6 +399,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
 
                 var shouldCreateVideo = string.IsNullOrEmpty(_videoOptions.VideoOutput) is false;
 
+                if (cancellationToken.IsCancellationRequested) return;
                 _ffmpegDecode.Start();
                 _ffmpegDecode.BeginErrorReadLine();
 
@@ -387,6 +407,14 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                 {
                     _ffmpegEncode.Start();
                     _ffmpegEncode.BeginErrorReadLine();
+                }
+
+                // 覆盖在创建子进程期间收到停止请求的竞态。
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    TryTerminate(_ffmpegDecode);
+                    TryTerminate(_ffmpegEncode);
+                    return;
                 }
 
                 using var inputStream = _ffmpegDecode.StandardOutput.BaseStream;
@@ -411,7 +439,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                             // Exit if stream reached its end.
                             if (read == 0)
                             {
-                                OnVideoEnd?.Invoke();
+                                if (!cancellationToken.IsCancellationRequested) OnVideoEnd?.Invoke();
                                 return;
                             }
 
@@ -423,6 +451,8 @@ namespace Snet.Yolo.Server.yolo.Video.Services
 
                         // Let user process the frame...
                         OnFrameReady?.Invoke(_currentFrame, frameIndex);
+
+                        if (cancellationToken.IsCancellationRequested) break;
 
                         // Encode frame back to video?
                         if (shouldCreateVideo)
@@ -439,7 +469,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                 }
                 catch (IOException ex)
                 {
-                    ThrowPlatformSpecificError(ex);
+                    if (!cancellationToken.IsCancellationRequested) ThrowPlatformSpecificError(ex);
                 }
                 finally
                 {
@@ -461,7 +491,13 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer, false); // Return to pool
+                // 包括编码器启动失败、回调抛错和管道中断的退出路径。
+                try
+                {
+                    TryTerminate(_ffmpegDecode);
+                    TryTerminate(_ffmpegEncode);
+                }
+                finally { ArrayPool<byte>.Shared.Return(buffer, false); }
             }
         }
 
@@ -558,14 +594,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             try
             {
                 using var process = Processor.Create(fileName, ["-version"]);
-                process.Start();
-                if (!process.WaitForExit(2000))
-                {
-                    process.Kill(entireProcessTree: true);
-                    process.WaitForExit();
-                    return false;
-                }
-
+                ReadProcessOutput(process, TimeSpan.FromSeconds(2));
                 return process.ExitCode == 0;
             }
             catch (Win32Exception ex)
@@ -600,10 +629,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                     "-list_devices",    "true",
                     "-i",               "dummy"]);
 
-                ffmpeg.Start();
-                string ffmpegOutput = ffmpeg.StandardError.ReadToEnd();
-
-                WaitForExitOrTerminate(ffmpeg, TimeSpan.FromSeconds(2));
+                var (_, ffmpegOutput) = ReadProcessOutput(ffmpeg, TimeSpan.FromSeconds(2));
 
                 var devices = Regex.Matches(ffmpegOutput, pattern)
                     .Select(x => x.Value)
@@ -665,30 +691,61 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             throw new YoloDotNetVideoException(message, ex);
         }
 
-        public void Dispose()
+        /// <summary>不在用户回调中等待自身。运行中的资源交给 Start 的 finally 回收。</summary>
+        public void Dispose() => DisposeAfterRun(null);
+
+        /// <summary>模型和帧共享回调生命周期，即使外部线程请求销毁也不会提前释放。</summary>
+        internal void DisposeAfterRun(Action? afterRelease)
         {
             lock (_lifecycleLock)
             {
-                if (_disposed != 0)
-                    return;
+                if (_disposed != 0) return;
                 _disposed = 1;
-                _cts?.Cancel();
+                _afterRelease = afterRelease;
+                if (!_runCompleted.Task.IsCompleted)
+                {
+                    Stop();
+                    return;
+                }
             }
+            ReleaseResources();
+        }
 
-            if (!_runCompleted.Wait(TimeSpan.FromSeconds(5)))
+        /// <summary>仅由空闲时的释放方或最后退出的处理线程调用一次。</summary>
+        private void ReleaseResources()
+        {
+            try
             {
-                TryTerminate(_ffmpegDecode);
-                TryTerminate(_ffmpegEncode);
-                _runCompleted.Wait(TimeSpan.FromSeconds(2));
+                _ffmpegDecode?.Dispose();
+                _ffmpegEncode?.Dispose();
+                _currentFrame?.Dispose();
             }
+            finally
+            {
+                Interlocked.Exchange(ref _afterRelease, null)?.Invoke();
+                GC.SuppressFinalize(this);
+            }
+        }
 
-            _ffmpegDecode?.Dispose();
-            _ffmpegEncode?.Dispose();
-
-            _currentFrame?.Dispose();
-            _runCompleted.Dispose();
-
-            GC.SuppressFinalize(this);
+        /// <summary>并行排空两个重定向管道，超时覆盖管道读取和进程退出，避免单管道写满死锁。</summary>
+        private static (string Output, string Error) ReadProcessOutput(Process process, TimeSpan timeout)
+        {
+            using var deadline = new CancellationTokenSource(timeout);
+            process.Start();
+            var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
+            var error = process.StandardError.ReadToEndAsync(deadline.Token);
+            try
+            {
+                Task.WhenAll(output, error, process.WaitForExitAsync(deadline.Token))
+                    .WaitAsync(deadline.Token).GetAwaiter().GetResult();
+                return (output.Result, error.Result);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                TryTerminate(process);
+                if (!process.WaitForExit(2000)) throw new TimeoutException("Video probe failed to exit after termination.");
+                throw new TimeoutException("Video probe timed out.");
+            }
         }
 
         /// <summary>Best-effort termination used only when cooperative cancellation times out.</summary>
@@ -703,6 +760,11 @@ namespace Snet.Yolo.Server.yolo.Video.Services
             {
                 // The process was never started or exited concurrently.
             }
+            catch (Win32Exception error)
+            {
+                // Kill 与自然退出存在竞争，不能让后台超时清理产生未观察异常。
+                Trace.TraceWarning("Unable to terminate video process: {0}", error.NativeErrorCode);
+            }
         }
 
         /// <summary>Waits for a child process and terminates it when the timeout expires.</summary>
@@ -712,7 +774,7 @@ namespace Snet.Yolo.Server.yolo.Video.Services
                 return;
 
             TryTerminate(process);
-            process.WaitForExit();
+            if (!process.WaitForExit(2000)) throw new TimeoutException("Video process did not exit.");
         }
     }
 }

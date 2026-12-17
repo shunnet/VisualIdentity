@@ -92,54 +92,14 @@ namespace Snet.Yolo.Server.yolo.Utils
                             byte* bottomLeft = pSrc + srcRow1 + px0s[dx];
                             byte* bottomRight = pSrc + srcRow1 + px1s[dx];
 
-                            Vector256<byte> p00 = Avx.LoadVector256(topLeft);
-                            Vector256<byte> p10 = Avx.LoadVector256(topRight);
-                            Vector256<byte> p01 = Avx.LoadVector256(bottomLeft);
-                            Vector256<byte> p11 = Avx.LoadVector256(bottomRight);
-
-                            var wx0 = Avx.LoadVector256(pwxs + dx);
-                            var wx1 = Avx.LoadVector256(pwxs + dx + 8);
-                            var wx2 = Avx.LoadVector256(pwxs + dx + 16);
-                            var wx3 = Avx.LoadVector256(pwxs + dx + 24);
-
-                            var p00f = BytesToFloats(p00);
-                            var p10f = BytesToFloats(p10);
-                            var p01f = BytesToFloats(p01);
-                            var p11f = BytesToFloats(p11);
-
-                            var iTop = new Vector256<float>[4];
-                            var iBottom = new Vector256<float>[4];
-
-                            for (int i = 0; i < 4; i++)
+                            // 每次只扩展 8 个灰度值，直接在寄存器内完成横向、纵向插值。
+                            // 不在内层循环分配向量数组，也不跨越行尾读取。
+                            for (int i = 0; i < 32; i += 8)
                             {
-                                var deltaTop = Avx.Subtract(p10f[i], p00f[i]);
-                                var deltaBottom = Avx.Subtract(p11f[i], p01f[i]);
-                                var wxVec = i switch
-                                {
-                                    0 => wx0,
-                                    1 => wx1,
-                                    2 => wx2,
-                                    3 => wx3,
-                                    _ => wx0
-                                };
-
-                                iTop[i] = Fma.IsSupported
-                                    ? Fma.MultiplyAdd(deltaTop, wxVec, p00f[i])
-                                    : Avx.Add(p00f[i], Avx.Multiply(deltaTop, wxVec));
-
-                                iBottom[i] = Fma.IsSupported
-                                    ? Fma.MultiplyAdd(deltaBottom, wxVec, p01f[i])
-                                    : Avx.Add(p01f[i], Avx.Multiply(deltaBottom, wxVec));
-                            }
-
-                            for (int i = 0; i < 4; i++)
-                            {
-                                var delta = Avx.Subtract(iBottom[i], iTop[i]);
-                                var interp = Fma.IsSupported
-                                    ? Fma.MultiplyAdd(delta, wyVec, iTop[i])
-                                    : Avx.Add(iTop[i], Avx.Multiply(delta, wyVec));
-
-                                Store8FloatsToBytes(interp, pDst + dstRow + dx + i * 8);
+                                var wx = Avx.LoadVector256(pwxs + dx + i);
+                                var top = Interpolate(Expand(topLeft + i), Expand(topRight + i), wx);
+                                var bottom = Interpolate(Expand(bottomLeft + i), Expand(bottomRight + i), wx);
+                                Store8FloatsToBytes(Interpolate(top, bottom, wyVec), pDst + dstRow + dx + i);
                             }
 
                             dx += 32;
@@ -200,41 +160,15 @@ namespace Snet.Yolo.Server.yolo.Utils
             return true;
         }
 
-        private static Vector256<float>[] BytesToFloats(Vector256<byte> vec)
+        /// <summary>将连续八个无符号灰度字节扩展为浮点通道。</summary>
+        private static Vector256<float> Expand(byte* pixels)
+            => Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(pixels));
+
+        /// <summary>沿单轴线性插值，保留无 FMA 指令机器的计算路径。</summary>
+        private static Vector256<float> Interpolate(Vector256<float> left, Vector256<float> right, Vector256<float> weight)
         {
-            // Split 256-bit vector into 2 x 128-bit lanes
-            Vector128<byte> low = vec.GetLower();
-            Vector128<byte> high = vec.GetUpper();
-
-            // Unpack bytes to ushort (zero-extend)
-            Vector128<ushort> lowLo = Sse2.UnpackLow(low, Vector128<byte>.Zero).AsUInt16();
-            Vector128<ushort> lowHi = Sse2.UnpackHigh(low, Vector128<byte>.Zero).AsUInt16();
-            Vector128<ushort> highLo = Sse2.UnpackLow(high, Vector128<byte>.Zero).AsUInt16();
-            Vector128<ushort> highHi = Sse2.UnpackHigh(high, Vector128<byte>.Zero).AsUInt16();
-
-            // Unpack ushort to uint (zero-extend)
-            Vector128<uint> lowLoLo = Sse2.UnpackLow(lowLo, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> lowLoHi = Sse2.UnpackHigh(lowLo, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> lowHiLo = Sse2.UnpackLow(lowHi, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> lowHiHi = Sse2.UnpackHigh(lowHi, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> highLoLo = Sse2.UnpackLow(highLo, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> highLoHi = Sse2.UnpackHigh(highLo, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> highHiLo = Sse2.UnpackLow(highHi, Vector128<ushort>.Zero).AsUInt32();
-            Vector128<uint> highHiHi = Sse2.UnpackHigh(highHi, Vector128<ushort>.Zero).AsUInt32();
-
-            // Combine pairs into 256-bit vectors
-            Vector256<uint> vec0 = Vector256.Create(lowLoLo, lowLoHi);
-            Vector256<uint> vec1 = Vector256.Create(lowHiLo, lowHiHi);
-            Vector256<uint> vec2 = Vector256.Create(highLoLo, highLoHi);
-            Vector256<uint> vec3 = Vector256.Create(highHiLo, highHiHi);
-
-            // Convert uint to float vectors
-            Vector256<float> f0 = Avx.ConvertToVector256Single(vec0.AsInt32());
-            Vector256<float> f1 = Avx.ConvertToVector256Single(vec1.AsInt32());
-            Vector256<float> f2 = Avx.ConvertToVector256Single(vec2.AsInt32());
-            Vector256<float> f3 = Avx.ConvertToVector256Single(vec3.AsInt32());
-
-            return [f0, f1, f2, f3];
+            var delta = Avx.Subtract(right, left);
+            return Fma.IsSupported ? Fma.MultiplyAdd(delta, weight, left) : Avx.Add(left, Avx.Multiply(delta, weight));
         }
 
         private static void Store8FloatsToBytes(Vector256<float> vec, byte* dst)

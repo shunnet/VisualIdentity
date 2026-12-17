@@ -4,6 +4,7 @@
 
 using SkiaSharp;
 using Snet.Yolo.Server.yolo.Configuration;
+using Snet.Yolo.Server.yolo.Exceptions;
 using Snet.Yolo.Server.yolo.Core;
 using Snet.Yolo.Server.yolo.Models;
 using Snet.Yolo.Server.yolo.Modules.Interfaces;
@@ -39,7 +40,8 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
         public SegmentationModuleV8(YoloCore yoloCore)
         {
             _yoloCore = yoloCore;
-            _objectDetectionModule = new ObjectDetectionModuleV8(_yoloCore);
+            if (_yoloCore.OnnxModel.OutputShapes.Count < 2)
+                throw new YoloDotNetModelException("Segmentation requires detection and prototype outputs.");
 
             // Get input shape from ONNX model. Format NCHW: [Batch (B), Channels (C), Height (H), Width (W)]
             var inputShape = _yoloCore.OnnxModel.InputShapes.ElementAt(0).Value;
@@ -50,7 +52,13 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
             // Get output shape from ONNX model. Format: [Batch (B), Channels (C), Height (H), Width (W)]
             var outputShapeMask = _yoloCore.OnnxModel.OutputShapes.ElementAt(1).Value;
 
-            // Get model pixel mask widh and height
+            // MaskWeights32 与像素点积固定为 32 通道，必须在第一帧前拒绝不兼容的模型。
+            if (outputShapeMask.Length != 4 || outputShapeMask[1] != 32 ||
+                outputShapeMask[2] <= 0 || outputShapeMask[3] <= 0 ||
+                outputShape.Length != 3 || outputShape[1] != 36 + _yoloCore.OnnxModel.Labels.Length)
+                throw new YoloDotNetModelException("Expected 32 mask channels and matching segmentation weights.");
+
+            _objectDetectionModule = new ObjectDetectionModuleV8(_yoloCore);
             _maskHeight = outputShapeMask[2];
             _maskWidth = outputShapeMask[3];
 
@@ -78,6 +86,9 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
 
         private ObjectResult[] RunSegmentation(InferenceResult inferenceResult, double confidence, double pixelConfidence, double iou)
         {
+            if (inferenceResult.OrtSpan0.Length < checked((_elements + 32) * _predictions) ||
+                inferenceResult.OrtSpan1.Length < checked(32 * _maskWidth * _maskHeight))
+                throw new YoloDotNetModelException("The segmentation mask tensor is shorter than its declared shape.");
             var boundingBoxes = _objectDetectionModule.ObjectDetection(inferenceResult, confidence, iou);
 
             var ortSpan0 = inferenceResult.OrtSpan0;
@@ -97,7 +108,8 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
 
                 // 3) Crop downscaled boundingbox from the pixelmask canvas
                 using var cropped = new SKBitmap();
-                pixelMaskBitmap.ExtractSubset(cropped, downScaledBoundingBox);
+                if (!pixelMaskBitmap.ExtractSubset(cropped, downScaledBoundingBox))
+                    throw new YoloDotNetModelException("The segmentation crop is outside the prototype mask.");
 
                 // 4) Upscale cropped pixelmask to original boundingbox size. For smother edges, use an appropriate resampling method!
                 using var resizedCrop = new SKBitmap(pixelMaskInfo);
@@ -174,40 +186,25 @@ namespace Snet.Yolo.Server.yolo.Modules.V8
             }
         }
 
-        unsafe private byte[] PackUpscaledMaskToBitArray(SKBitmap resizedBitmap, double confidenceThreshold)
+        /// <summary>按实际行跨度读取 Gray8 掩码，输出位序连续，不包含填充字节。</summary>
+        private byte[] PackUpscaledMaskToBitArray(SKBitmap resizedBitmap, double confidenceThreshold)
         {
-            IntPtr resizedPtr = resizedBitmap.GetPixels();
-            byte* resizedPixelData = (byte*)resizedPtr.ToPointer();
-
-            var totalPixels = resizedBitmap.Width * resizedBitmap.Height;
-            var bytes = new byte[CalculateBitMaskSize(totalPixels)];
-
-            // Use bit-packing to efficiently store 8 pixels per byte (1 bit per pixel), 
-            // significantly reducing memory usage compared to storing each pixel individually.
-            for (int i = 0; i < totalPixels; i++)
+            var width = resizedBitmap.Width;
+            var height = resizedBitmap.Height;
+            var bytes = new byte[(checked(width * height) - 1) / 8 + 1];
+            var pixels = resizedBitmap.GetPixelSpan();
+            for (int y = 0; y < height; y++)
             {
-                var pixel = resizedPixelData[i];
-
-                var confidence = YoloCore.CalculatePixelConfidence(pixel);
-
-                if (confidence > confidenceThreshold)
+                var row = pixels.Slice(y * resizedBitmap.RowBytes, width);
+                for (int x = 0; x < width; x++)
                 {
-                    // Map this pixel's index to its bit in the byte array:
-                    // - byteIndex: the byte containing this pixel's bit (1 byte = 8 pixels)
-                    // - bitIndex: the bit position within that byte (0-7)
-                    int byteIndex = i >> 3;     // Same as i / 8 (fast using bit shift)
-                    int bitIndex = i & 0b0111;  // Same as i % 8 (fast using bit mask)
-
-                    // Set the bit to 1 to indicate the pixel is present (confidence > threshold)
-                    // Bits remain 0 by default to indicate absence (confidence <= threshold)
-                    bytes[byteIndex] |= (byte)(1 << bitIndex);
+                    var index = y * width + x;
+                    if (YoloCore.CalculatePixelConfidence(row[x]) > confidenceThreshold)
+                        bytes[index >> 3] |= (byte)(1 << (index & 7));
                 }
             }
-
             return bytes;
         }
-
-        private static int CalculateBitMaskSize(int totalPixels) => (totalPixels + 7) / 8;
 
         public void Dispose()
         {

@@ -25,6 +25,7 @@ namespace Snet.Yolo.Server.yolo.Trackers
         /// </summary>
         public void AddTailPoint(SKPoint point)
         {
+            if (_maxLength == 0) return;
             if (_positions.Count >= _maxLength)
                 _positions.Dequeue();
 
