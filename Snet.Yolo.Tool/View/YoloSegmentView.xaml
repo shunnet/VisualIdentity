@@ -203,7 +203,7 @@
                                 <ColumnDefinition Width="auto" />
                                 <ColumnDefinition Width="auto" />
                             </Grid.ColumnDefinitions>
-                            <ui:PackIcon Grid.Column="0" Kind="Picture360" />
+                            <ui:PackIcon Grid.Column="0" Kind="Picture" />
                             <TextBlock
                                 Grid.Column="1"
                                 Margin="5,0,0,0"
