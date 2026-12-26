@@ -28,7 +28,14 @@ public sealed class PersistentDownloadService
             {
                 var job = JsonSerializer.Deserialize<PersistentDownload>(File.ReadAllText(path));
                 if (job is null || !Guid.TryParseExact(job.Id, "N", out _) || Path.GetFileNameWithoutExtension(path) != job.Id) { continue; }
-                if (job.State == "preparing") { job.State = "failed"; job.Error = "服务重启中断下载生成，请重新导出。"; Save(job); }
+                if (job.State == "preparing" || (job.State == "ready" && !File.Exists(PathOf(job))))
+                {
+                    // 缺少终态清单或最终文件时不能继续交付，客户端需用新的请求标识重新生成。
+                    job.State = "failed";
+                    job.Error = "下载缓存不完整，请重新导出。";
+                    Save(job);
+                }
+                DeleteTemporary(job);
                 _jobs[job.Id] = job;
             }
             catch (Exception error) when (error is IOException or JsonException) { logger.LogWarning(error, "无法读取下载记录"); }
@@ -144,7 +151,22 @@ public sealed class PersistentDownloadService
             job.State = "failed"; job.Error = error.Message; job.StatusCode = error is KeyNotFoundException ? 404 : error is FileNotFoundException && job.Resource.StartsWith("project|") ? 400 : error is FileNotFoundException ? 404 : 400;
             _logger.LogWarning(error, "下载生成失败 {Id}", job.Id);
         }
-        finally { if (File.Exists(temporary)) { File.Delete(temporary); } Save(job); }
+        finally
+        {
+            DeleteTemporary(job);
+            job.UpdatedAt = DateTime.UtcNow;
+            Save(job);
+        }
+    }
+
+    /// <summary>只清理下载缓存中的未发布分块。占用或权限问题不应阻止终态保存，启动时重试。</summary>
+    private void DeleteTemporary(PersistentDownload job)
+    {
+        try { File.Delete(PathOf(job) + ".part"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(error, "下载暂存文件清理失败 {Id}", job.Id);
+        }
     }
 
     /// <summary>沿用每个下载来源现有的所有权校验，所有临时流都由调用方释放。</summary>
@@ -154,7 +176,10 @@ public sealed class PersistentDownloadService
         {
             var result = await services.GetRequiredService<ManageOperate>().QueryAsync(owner, int.Parse(key[1]), cancellationToken);
             if (!result.GetDetails(out List<OnnxData>? models) || models?.FirstOrDefault(model => model.index == int.Parse(key[1])) is not { } model) { return null; }
-            var path = Path.Combine(model.path ?? "", model.name ?? "");
+            // 缺失文件名或目录的历史登记不能以工作目录作为回退来源。
+            if (string.IsNullOrWhiteSpace(model.path) || string.IsNullOrWhiteSpace(model.name)
+                || Path.GetFileName(model.name) != model.name) { return null; }
+            var path = Path.Combine(model.path, model.name);
             return File.Exists(path) ? new(OpenRead(path), model.name, "application/octet-stream") : null;
         }
         if (key[0] == "best")
@@ -195,7 +220,7 @@ public sealed class PersistentDownloadService
     {
         foreach (var job in _jobs.Values.Where(job => job.State != "preparing" && job.UpdatedAt < DateTime.UtcNow.AddDays(-7)))
         {
-            try { File.Delete(PathOf(job)); File.Delete(Path.Combine(_root, job.Id + ".json")); _jobs.TryRemove(job.Id, out _); }
+            try { DeleteTemporary(job); File.Delete(PathOf(job)); File.Delete(Path.Combine(_root, job.Id + ".json")); _jobs.TryRemove(job.Id, out _); }
             catch (IOException error) { _logger.LogDebug(error, "下载文件仍在使用，稍后清理"); }
         }
     }

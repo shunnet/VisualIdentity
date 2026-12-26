@@ -141,7 +141,7 @@ public sealed class AnomalibValidationModelIsolationTests
             IsVideo = false,
             Output = new()
             {
-                HeatmapDataUrl = null,
+                HeatmapDataUrl = string.Empty,
                 Result = new() { ImageScore = 0.8f, IsAnomalous = true, OriginalWidth = 32, OriginalHeight = 32, MapWidth = 1, MapHeight = 1, InferenceMilliseconds = 2, Regions = [] },
             },
         };

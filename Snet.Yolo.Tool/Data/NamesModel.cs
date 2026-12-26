@@ -35,7 +35,14 @@ namespace Snet.Yolo.Tool.Data
 
 
         [Browsable(false)]
-        public string Path { get; private set; } = string.Empty;
+        private string _path = string.Empty;
+        /// <summary>用户已选的父目录，同步更新界面提示。</summary>
+        [Browsable(false)]
+        public string Path
+        {
+            get => _path;
+            private set => SetProperty(ref _path, value);
+        }
         [Browsable(false)]
         public IAsyncRelayCommand SelectPath => selectPath ??= new AsyncRelayCommand(SelectPathAsync);
         [Browsable(false)]
@@ -43,7 +50,8 @@ namespace Snet.Yolo.Tool.Data
         [Browsable(false)]
         private Task SelectPathAsync()
         {
-            Path = Win32Handler.Select("请选择文件夹".GetLanguageValue() ?? string.Empty, true);
+            var path = Win32Handler.Select("请选择文件夹".GetLanguageValue() ?? string.Empty, true);
+            if (!string.IsNullOrWhiteSpace(path)) { Path = path; }
             return Task.CompletedTask;
         }
 

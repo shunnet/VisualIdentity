@@ -28,6 +28,26 @@ public sealed class PersistentUploadService
                 var job = JsonSerializer.Deserialize<PersistentUpload>(File.ReadAllText(path));
                 if (job is null || !Guid.TryParseExact(job.Id, "N", out _) || Path.GetDirectoryName(path) != DirectoryOf(job)) { continue; }
                 if (job.State == "processing") { job.State = "failed"; job.Error = "服务重启中断了导入，请检查工程后重新提交。"; job.LastProgress = null; Save(job); DeleteParts(job); }
+                if (job.State == "uploading")
+                {
+                    // 清单只能确认已提交的前缀。磁盘文件丢失或缩短时，从该文件起点重传，不能补零拼接。
+                    if (job.Files.Length == 0 || job.Files.Length != job.Offsets.Length)
+                    {
+                        logger.LogWarning("上传清单文件数和断点不匹配 {Id}", job.Id);
+                        continue;
+                    }
+                    var changed = false;
+                    for (var index = 0; index < job.Files.Length; index++)
+                    {
+                        var offset = job.Offsets[index];
+                        if (offset == 0) { continue; }
+                        var part = new FileInfo(FileOf(job, index));
+                        if (offset > 0 && offset <= job.Files[index].Size && part.Exists && part.Length >= offset) { continue; }
+                        job.Offsets[index] = 0;
+                        changed = true;
+                    }
+                    if (changed) { Save(job); }
+                }
                 _jobs.TryAdd(job.Id, job);
             }
             catch (Exception error) when (error is IOException or JsonException or ArgumentException)
@@ -167,6 +187,13 @@ public sealed class PersistentUploadService
             var path = FileOf(job, index);
             var maximum = Math.Min(ChunkBytes, job.Files[index].Size - offset);
             await using var target = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous);
+            if (target.Length < offset)
+            {
+                // 文件在服务运行期间被截短。返回冲突，让客户端重新读取权威偏移。
+                job.Offsets[index] = 0;
+                Save(job);
+                throw new InvalidOperationException("暂存文件不完整，请重新查询上传偏移。");
+            }
             target.SetLength(offset); target.Position = offset;
             var buffer = new byte[64 * 1024]; long copied = 0;
             try
@@ -198,7 +225,18 @@ public sealed class PersistentUploadService
         {
             if (job.State is "processing" or "completed") { return; }
             if (job.State != "uploading" || job.Offsets.Where((offset, index) => offset != job.Files[index].Size).Any()) { throw new InvalidOperationException("文件尚未上传完整。"); }
-            job.State = "processing"; Save(job);
+            // 提交前复核所有文件，防止上传期间被截断的图片或尾部残留进入业务导入。
+            for (var index = 0; index < job.Files.Length; index++)
+            {
+                var part = new FileInfo(FileOf(job, index));
+                if (part.Exists && part.Length == job.Files[index].Size) { continue; }
+                job.Offsets[index] = 0;
+                Save(job);
+                throw new InvalidOperationException("暂存文件不完整，请重新上传该文件。");
+            }
+            job.State = "processing";
+            try { Save(job); }
+            catch { job.State = "uploading"; throw; }
             _ = Task.Run(() => ProcessAsync(job, principal));
         }
         finally { job.Gate.Release(); Notify(job.Owner); }

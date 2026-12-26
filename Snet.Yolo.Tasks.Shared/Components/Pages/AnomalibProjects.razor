@@ -6,6 +6,7 @@
 @using Snet.Yolo.Tasks.Core.Workspace
 @using Snet.Yolo.Tasks.Services
 @inject WorkspaceService Workspaces
+@inject ILogger<AnomalibProjects> Logger
 @inject NavigationManager Navigation
 @inject LanguageManager Language
 @inject CurrentUserContext CurrentUser
@@ -24,17 +25,17 @@
 
 @if (_showCreate)
 {
-    <div class="modal fade show d-block" tabindex="-1">
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="create-project-title">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-folder-plus" aria-hidden="true"></i> @Language.Translate("AnomalibCreateProject")</h2><button type="button" class="btn-close" aria-label="@Language.Translate("Close")" @onclick="CloseCreate"></button></div>
+                <div class="modal-header"><h2 id="create-project-title" class="modal-title h5"><i class="bi bi-folder-plus" aria-hidden="true"></i> @Language.Translate("AnomalibCreateProject")</h2><button type="button" class="btn-close" aria-label="@Language.Translate("Close")" disabled="@_creating" @onclick="CloseCreate"></button></div>
                 <div class="modal-body">
                     <label class="ls-field-label" for="anomalib-project-name">@Language.Translate("ProjectName")</label>
-                    <input id="anomalib-project-name" class="form-control" autofocus @bind="_newProjectName" />
+                    <input id="anomalib-project-name" class="form-control" disabled="@_creating" autofocus @bind="_newProjectName" />
                     <p class="ls-hint mt-2 mb-0">@Language.Translate("AnomalibProjectNormalOnly")</p>
                     @if (!string.IsNullOrWhiteSpace(_errorKey)) { <div class="ls-error mt-2"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> @Language.Translate(_errorKey)</div> }
                 </div>
-                <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" @onclick="CloseCreate">@Language.Translate("Cancel")</button><button type="button" class="btn btn-primary" disabled="@_busy" @onclick="CreateAsync">@Language.Translate("Create")</button></div>
+                <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" disabled="@_creating" @onclick="CloseCreate">@Language.Translate("Cancel")</button><button type="button" class="btn btn-primary" disabled="@_creating" @onclick="CreateAsync">@Language.Translate("Create")</button></div>
             </div>
         </div>
     </div>
@@ -58,7 +59,7 @@ else
                 <div class="ls-proj-cover" style="@(CoverUrl(project) is { } cover ? "background-image:url('" + cover + "')" : null)">
                     @if (CoverUrl(project) is null) { <i class="bi bi-bullseye ls-proj-cover-icon" aria-hidden="true"></i> }
                     <span class="ls-proj-type"><i class="bi bi-shield-check" aria-hidden="true"></i>@Language.Translate("AnomalibDetection")</span>
-                    <span class="ls-proj-actions" @onclick:stopPropagation="true"><button type="button" class="btn btn-icon-sm" title="@Language.Translate("TrainingMetrics")" aria-label="@Language.Translate("TrainingMetrics")" @onclick="() => OpenMetrics(project.Id)"><i class="bi bi-bar-chart-line" aria-hidden="true"></i></button><button type="button" class="btn btn-icon-sm" title="@Language.Translate("Training")" @onclick="() => OpenTrain(project.Id)"><i class="bi bi-cpu" aria-hidden="true"></i></button><button type="button" class="btn btn-icon-sm btn-outline-danger" title="@Language.Translate("Delete")" @onclick="() => DeleteAsync(project.Id)"><i class="bi bi-trash" aria-hidden="true"></i></button></span>
+                    <span class="ls-proj-actions" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true"><button type="button" class="btn btn-icon-sm" title="@Language.Translate("TrainingMetrics")" aria-label="@Language.Translate("TrainingMetrics")" @onclick="() => OpenMetrics(project.Id)"><i class="bi bi-bar-chart-line" aria-hidden="true"></i></button><button type="button" class="btn btn-icon-sm" title="@Language.Translate("Training")" @onclick="() => OpenTrain(project.Id)"><i class="bi bi-cpu" aria-hidden="true"></i></button><button type="button" class="btn btn-icon-sm btn-outline-danger" title="@Language.Translate("Delete")" @onclick="() => DeleteAsync(project.Id)"><i class="bi bi-trash" aria-hidden="true"></i></button></span>
                 </div>
                 <div class="ls-proj-body"><div class="ls-proj-name">@project.Name</div><div class="ls-proj-meta"><span><i class="bi bi-images" aria-hidden="true"></i> @string.Format(Language.Translate("AnomalibNormalImageCount"), project.Tasks.Count)</span><span class="ls-proj-dot"></span><span><i class="bi bi-clock-history" aria-hidden="true"></i> @project.UpdatedAt.ToLocalTime().ToString("g")</span></div></div>
                 @if (IsTraining(project.Id, out var training))
@@ -90,6 +91,8 @@ else
     private Task? _pollTask;
     /// <summary>页面是否正在执行持久化操作。</summary>
     private bool _busy = true;
+    /// <summary>首次异步调用前锁定弹窗，避免重复提交或提交期间取消。</summary>
+    private bool _creating;
     /// <summary>是否显示新建工程弹窗。</summary>
     private bool _showCreate;
     /// <summary>待创建的工程名称。</summary>
@@ -162,17 +165,31 @@ else
     /// <summary>打开新建工程弹窗并重置草稿。</summary>
     private void OpenCreate() { _newProjectName = "Anomalib"; _errorKey = string.Empty; _showCreate = true; }
     /// <summary>关闭新建工程弹窗。</summary>
-    private void CloseCreate() => _showCreate = false;
+    private void CloseCreate() { if (!_creating) { _showCreate = false; } }
 
     /// <summary>创建仅接收正常图片的 Anomalib 工程。</summary>
     private async Task CreateAsync()
     {
+        if (_creating || !_showCreate) { return; }
         var name = _newProjectName.Trim();
         if (name.Length == 0) { _errorKey = "AnomalibProjectNameRequired"; return; }
-        if ((await Workspaces.ListProjectsAsync(ProjectKind.Anomalib)).Any(project => string.Equals(project.Name, name, StringComparison.OrdinalIgnoreCase))) { _errorKey = "AnomalibProjectNameDuplicate"; return; }
-        _busy = true;
+        _creating = true;
         var project = new WorkspaceProject { Name = name, Kind = ProjectKind.Anomalib, LabelConfigXml = string.Empty };
-        await Workspaces.SaveProjectAsync(project);
+        try
+        {
+            if (!await Workspaces.TryCreateProjectAsync(project))
+            {
+                _errorKey = "AnomalibProjectNameDuplicate";
+                return;
+            }
+        }
+        catch (InvalidOperationException error)
+        {
+            Logger.LogError(error, "创建工程失败 {ProjectId}", project.Id);
+            _errorKey = "SaveFailed";
+            return;
+        }
+        finally { _creating = false; }
         _showCreate = false;
         Navigation.NavigateTo($"/anomalib-project/{project.Id}");
     }

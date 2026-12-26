@@ -455,6 +455,7 @@ public sealed class AnomalibOnnxInference : IDisposable
     /// <summary>按设备快照获取会话，硬件变化时替换缓存但保留旧活动租约。</summary>
     /// <param name="onnxPath">模型路径。</param>
     /// <param name="manifestPath">对应清单路径。</param>
+    /// <param name="snapshot">本次请求捕获的执行设备配置，未传入时在锁内获取最新配置。</param>
     /// <returns>必须归还的会话租约。</returns>
     internal AnomalibSessionLease Acquire(string onnxPath, string manifestPath, IAnomalibSessionOptionsFactory? snapshot = null)
     {

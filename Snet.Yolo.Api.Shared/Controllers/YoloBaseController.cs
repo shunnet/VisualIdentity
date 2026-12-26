@@ -84,10 +84,13 @@ namespace Snet.Yolo.Api.Controllers
             var safeName = Path.GetFileNameWithoutExtension(file.FileName).Replace("..", "").Replace("/", "").Replace("\\", "");
             var extension = Path.GetExtension(file.FileName);
             var filePath = Path.Combine(savePath, $"{safeName}_{Guid.NewGuid():N}{extension}");
+            // CreateNew 可能因重名失败。仅在本次请求确实创建了文件时才拥有清理权。
+            var created = false;
             try
             {
                 await using (var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
                 {
+                    created = true;
                     await file.CopyToAsync(stream, HttpContext.RequestAborted);
                 }
                 OperateResult result = await _operate.AddAsync(ApiModelOwner, filePath, describe, onnxType, HttpContext.RequestAborted);
@@ -99,7 +102,7 @@ namespace Snet.Yolo.Api.Controllers
             }
             catch
             {
-                if (System.IO.File.Exists(filePath)) { System.IO.File.Delete(filePath); }
+                if (created) { System.IO.File.Delete(filePath); }
                 throw;
             }
         }
@@ -290,10 +293,12 @@ namespace Snet.Yolo.Api.Controllers
 
         #region 识别核心方法
 
-        private Task<OperateResult> RunIdentityAsync(IdentityOperate operate, IData data)
+        /// <summary>两种 API 使用同一推理入口。首次延迟初始化失败时提供程序已被释放，不能继续复用。</summary>
+        private async Task<OperateResult> RunIdentityAsync(InferenceSessionLease lease, IData data)
         {
             CancellationToken token = HttpContext.RequestAborted;
-            return data switch
+            var operate = lease.Operate;
+            var result = await (data switch
             {
                 ObjectDetectionData value => operate.RunAsync(value, token),
                 SegmentationData value => operate.RunAsync(value, token),
@@ -301,7 +306,9 @@ namespace Snet.Yolo.Api.Controllers
                 PoseEstimationData value => operate.RunAsync(value, token),
                 ObbDetectionData value => operate.RunAsync(value, token),
                 _ => Task.FromResult(OperateResult.CreateFailureResult("Unsupported inference data type."))
-            };
+            });
+            if (!result.Status) { lease.Invalidate(); }
+            return result;
         }
 
         /// <summary>
@@ -340,7 +347,6 @@ namespace Snet.Yolo.Api.Controllers
                     Hardware = createProvider(modelPath),
                     IdentifyType = onnxData.onnxType ?? OnnxType.ObjectDetection,
                 }), cacheGeneration);
-                var operate = lease.Operate;
 
                 IData data = (onnxData.onnxType ?? OnnxType.ObjectDetection) switch
                 {
@@ -359,7 +365,7 @@ namespace Snet.Yolo.Api.Controllers
                     case PoseEstimationData value: value.File = bytes; break;
                     case ObbDetectionData value: value.File = bytes; break;
                 }
-                return await RunIdentityAsync(operate, data);
+                return await RunIdentityAsync(lease, data);
             }
             return result;
         }
@@ -409,89 +415,92 @@ namespace Snet.Yolo.Api.Controllers
                     Hardware = createProvider(modelPath),
                     IdentifyType = modelType,
                 }), cacheGeneration);
-                var operate = lease.Operate;
 
                 switch (modelType)
                 {
                     case OnnxType.ObjectDetection:
                         ObjectDetectionData objectDetection = paramJson.ToJsonEntity<ObjectDetectionData>() ?? new ObjectDetectionData();
                         objectDetection.File = imageBytes;
-                        result = await operate.RunAsync(objectDetection, HttpContext.RequestAborted);
-                        if (result.GetDetails(out List<ObjectDetectionResultData>? objectDetectionResultDatas) && objectDetectionResultDatas is { Count: > 0 })
+                        result = await RunIdentityAsync(lease, objectDetection);
+                        if (result.Status && result.GetDetails(out List<ObjectDetectionResultData>? objectDetectionResultDatas) && objectDetectionResultDatas is not null)
                         {
-                            List<ObjectDetection> datasResult = objectDetectionResultDatas.ToObjectDetection();
-                            using SKBitmap sKBitmap = image.Draw(datasResult);
-                            byte[] ibytes = sKBitmap.GetImageByte(out _);
-                            string name = await ImageHandler.SaveImageAsync(ibytes, image.ToJpegBytes(), objectDetectionResultDatas, modelType, _config, HttpContext.RequestAborted);
-                            string GetMarkImageUrl = Url.Action("GetMarkImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            string GetOriginalImageUrl = Url.Action("GetOriginalImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            return OperateResult.CreateSuccessResult("Identity Success", new IdentityResultData<List<ObjectDetectionResultData>>(objectDetectionResultDatas, GetMarkImageUrl, GetOriginalImageUrl), GetElapsedMilliseconds(stopwatch));
+                            return await SaveDrawResultAsync(image, objectDetectionResultDatas, modelType, stopwatch,
+                                () => image.Draw(objectDetectionResultDatas.ToObjectDetection()));
                         }
                         break;
                     case OnnxType.Segmentation:
                         SegmentationData segmentation = paramJson.ToJsonEntity<SegmentationData>() ?? new SegmentationData();
                         segmentation.File = imageBytes;
-                        result = await operate.RunAsync(segmentation, HttpContext.RequestAborted);
-                        if (result.GetDetails(out List<SegmentationResultData>? segmentationDatas) && segmentationDatas is { Count: > 0 })
+                        result = await RunIdentityAsync(lease, segmentation);
+                        if (result.Status && result.GetDetails(out List<SegmentationResultData>? segmentationDatas) && segmentationDatas is not null)
                         {
-                            List<Segmentation> datasResult = segmentationDatas.ToSegmentation();
-                            using SKBitmap sKBitmap = image.Draw(datasResult);
-                            byte[] ibytes = sKBitmap.GetImageByte(out _);
-                            string name = await ImageHandler.SaveImageAsync(ibytes, image.ToJpegBytes(), segmentationDatas, modelType, _config, HttpContext.RequestAborted);
-                            string GetMarkImageUrl = Url.Action("GetMarkImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            string GetOriginalImageUrl = Url.Action("GetOriginalImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            return OperateResult.CreateSuccessResult("Identity Success", new IdentityResultData<List<SegmentationResultData>>(segmentationDatas, GetMarkImageUrl, GetOriginalImageUrl), GetElapsedMilliseconds(stopwatch));
+                            return await SaveDrawResultAsync(image, segmentationDatas, modelType, stopwatch,
+                                () => image.Draw(segmentationDatas.ToSegmentation()));
                         }
                         break;
                     case OnnxType.Classification:
                         ClassificationData classification = paramJson.ToJsonEntity<ClassificationData>() ?? new ClassificationData();
                         classification.File = imageBytes;
-                        result = await operate.RunAsync(classification, HttpContext.RequestAborted);
-                        if (result.GetDetails(out List<ClassificationResultData>? classificationDatas) && classificationDatas is { Count: > 0 })
+                        result = await RunIdentityAsync(lease, classification);
+                        if (result.Status && result.GetDetails(out List<ClassificationResultData>? classificationDatas) && classificationDatas is not null)
                         {
-                            List<Classification> datasResult = classificationDatas.ToClassification();
-                            using SKBitmap sKBitmap = image.Draw(datasResult);
-                            byte[] ibytes = sKBitmap.GetImageByte(out _);
-                            string name = await ImageHandler.SaveImageAsync(ibytes, image.ToJpegBytes(), classificationDatas, modelType, _config, HttpContext.RequestAborted);
-                            string GetMarkImageUrl = Url.Action("GetMarkImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            string GetOriginalImageUrl = Url.Action("GetOriginalImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            return OperateResult.CreateSuccessResult("Identity Success", new IdentityResultData<List<ClassificationResultData>>(classificationDatas, GetMarkImageUrl, GetOriginalImageUrl), GetElapsedMilliseconds(stopwatch));
+                            return await SaveDrawResultAsync(image, classificationDatas, modelType, stopwatch,
+                                () => image.Draw(classificationDatas.ToClassification()));
                         }
                         break;
                     case OnnxType.PoseEstimation:
                         PoseEstimationData poseEstimation = paramJson.ToJsonEntity<PoseEstimationData>() ?? new PoseEstimationData();
                         poseEstimation.File = imageBytes;
-                        result = await operate.RunAsync(poseEstimation, HttpContext.RequestAborted);
-                        if (result.GetDetails(out List<PoseEstimationResultData>? poseEstimationDatas) && poseEstimationDatas is { Count: > 0 })
+                        result = await RunIdentityAsync(lease, poseEstimation);
+                        if (result.Status && result.GetDetails(out List<PoseEstimationResultData>? poseEstimationDatas) && poseEstimationDatas is not null)
                         {
-                            List<PoseEstimation> datasResult = poseEstimationDatas.ToPoseEstimation();
-                            using SKBitmap sKBitmap = image.Draw(datasResult, new PoseDrawingOptions { KeyPointMarkers = _poseHandler.GetKeyPoints(), PoseConfidence = poseEstimation.Confidence, BorderThickness = 3 });
-                            byte[] ibytes = sKBitmap.GetImageByte(out _);
-                            string name = await ImageHandler.SaveImageAsync(ibytes, image.ToJpegBytes(), poseEstimationDatas, modelType, _config, HttpContext.RequestAborted);
-                            string GetMarkImageUrl = Url.Action("GetMarkImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            string GetOriginalImageUrl = Url.Action("GetOriginalImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            return OperateResult.CreateSuccessResult("Identity Success", new IdentityResultData<List<PoseEstimationResultData>>(poseEstimationDatas, GetMarkImageUrl, GetOriginalImageUrl), GetElapsedMilliseconds(stopwatch));
+                            return await SaveDrawResultAsync(image, poseEstimationDatas, modelType, stopwatch,
+                                () => image.Draw(poseEstimationDatas.ToPoseEstimation(), new PoseDrawingOptions { KeyPointMarkers = _poseHandler.GetKeyPoints(), PoseConfidence = poseEstimation.Confidence, BorderThickness = 3 }));
                         }
                         break;
                     case OnnxType.ObbDetection:
                         ObbDetectionData obbDetection = paramJson.ToJsonEntity<ObbDetectionData>() ?? new ObbDetectionData();
                         obbDetection.File = imageBytes;
-                        result = await operate.RunAsync(obbDetection, HttpContext.RequestAborted);
-                        if (result.GetDetails(out List<ObbDetectionResultData>? obbDetections) && obbDetections is { Count: > 0 })
+                        result = await RunIdentityAsync(lease, obbDetection);
+                        if (result.Status && result.GetDetails(out List<ObbDetectionResultData>? obbDetections) && obbDetections is not null)
                         {
-                            List<OBBDetection> datasResult = obbDetections.ToObbDetection();
-                            using SKBitmap sKBitmap = image.Draw(datasResult);
-                            byte[] ibytes = sKBitmap.GetImageByte(out _);
-                            string name = await ImageHandler.SaveImageAsync(ibytes, image.ToJpegBytes(), obbDetections, modelType, _config, HttpContext.RequestAborted);
-                            string GetMarkImageUrl = Url.Action("GetMarkImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            string GetOriginalImageUrl = Url.Action("GetOriginalImage", "Yolo", new { name = name, type = modelType }, Request.Scheme) ?? string.Empty;
-                            return OperateResult.CreateSuccessResult("Identity Success", new IdentityResultData<List<ObbDetectionResultData>>(obbDetections, GetMarkImageUrl, GetOriginalImageUrl), GetElapsedMilliseconds(stopwatch));
+                            return await SaveDrawResultAsync(image, obbDetections, modelType, stopwatch,
+                                () => image.Draw(obbDetections.ToObbDetection()));
                         }
                         break;
                 }
                 return OperateResult.CreateFailureResult("Identity Failure", GetElapsedMilliseconds(stopwatch));
             }
             return result;
+        }
+
+        /// <summary>
+        /// 成功识别即保存图片和详情。未命中目标时返回空列表，复用原图 JPEG 作为标注图，
+        /// 跳过绘制、二次编码与大图像素缓冲区分配。
+        /// </summary>
+        /// <typeparam name="T">当前识别类型的单条结果。</typeparam>
+        /// <param name="image">请求持有的源图像。</param>
+        /// <param name="results">已验证成功的类型化结果，允许为空列表。</param>
+        /// <param name="type">识别类型及历史目录标识。</param>
+        /// <param name="stopwatch">本次识别计时器。</param>
+        /// <param name="draw">仅有实际目标时才调用的标注图绘制委托。</param>
+        private async Task<OperateResult> SaveDrawResultAsync<T>(SKImage image, List<T> results, OnnxType type,
+            System.Diagnostics.Stopwatch stopwatch, Func<SKBitmap> draw)
+        {
+            var token = HttpContext.RequestAborted;
+            token.ThrowIfCancellationRequested();
+            var original = image.ToJpegBytes();
+            var marked = original;
+            if (results.Count > 0)
+            {
+                using var bitmap = draw();
+                marked = bitmap.GetImageByte(out _);
+            }
+            var name = await ImageHandler.SaveImageAsync(marked, original, results, type, _config, token);
+            var markedUrl = Url.Action("GetMarkImage", "Yolo", new { name, type }, Request.Scheme) ?? string.Empty;
+            var originalUrl = Url.Action("GetOriginalImage", "Yolo", new { name, type }, Request.Scheme) ?? string.Empty;
+            return OperateResult.CreateSuccessResult("Identity Success",
+                new IdentityResultData<List<T>>(results, markedUrl, originalUrl), GetElapsedMilliseconds(stopwatch));
         }
 
         /// <summary>返回不超过结果模型整数上限的累计毫秒数。</summary>

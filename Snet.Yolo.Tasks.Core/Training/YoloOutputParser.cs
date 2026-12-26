@@ -8,8 +8,10 @@ public static class YoloOutputParser
 {
     private static readonly Regex AnsiRe = new(@"\x1B\[[0-9;?]*[A-Za-z]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ProgressRe = new(@"^\s*(?<e>\d+)\s*/\s*(?<t>\d+)\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex LossRe = new(@"/\s*\d+\s+[\d.]+\s*G\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex MetricsRe = new(@"(?:^|\s)all\s+[\d.]+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s|$)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    // Ultralytics 以有效位数打印小数，训练后期的小损失和低指标可能带指数。
+    private const string Number = @"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)";
+    private static readonly Regex LossRe = new($@"/\s*\d+\s+[\d.]+\s*G\s+{Number}\s+{Number}\s+{Number}(?:\s|$)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex MetricsRe = new($@"(?:^|\s)all\s+[\d.]+\s+[\d.]+\s+{Number}\s+{Number}\s+{Number}\s+{Number}(?:\s|$)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ResultsRe = new(@"Results saved to\s+(?<dir>.+?)\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>剥离 ANSI 转义序列（tqdm 进度行常以 ESC[K 等前缀刷新，会破坏正则匹配）。</summary>
@@ -32,9 +34,9 @@ public static class YoloOutputParser
         var lm = LossRe.Match(line);
         if (lm.Success)
         {
-            box = double.TryParse(lm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var b) ? b : null;
-            cls = double.TryParse(lm.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var cl) ? cl : null;
-            dfl = double.TryParse(lm.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+            box = ReadNumber(lm, 1);
+            cls = ReadNumber(lm, 2);
+            dfl = ReadNumber(lm, 3);
         }
         return new TrainingProgressUpdate(epoch, total, box, cls, dfl, null, null);
     }
@@ -61,9 +63,11 @@ public static class YoloOutputParser
         var m = MetricsRe.Match(line);
         if (!m.Success) { return null; }
         return new TrainingProgressUpdate(null, null, null, null, null,
-            double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var pr) ? pr : null,
-            double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var rc) ? rc : null,
-            double.TryParse(m.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var m50) ? m50 : null,
-            double.TryParse(m.Groups[4].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var m5095) ? m5095 : null);
+            ReadNumber(m, 1), ReadNumber(m, 2), ReadNumber(m, 3), ReadNumber(m, 4));
     }
+
+    /// <summary>屏蔽无法解析和溢出的指标，避免非有限数值导致进度推送或持久化失败。</summary>
+    private static double? ReadNumber(Match match, int index)
+        => double.TryParse(match.Groups[index].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value) ? value : null;
 }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { chromium } from 'playwright';
 
 const root = new URL('../../Snet.Yolo.Tasks.Shared/wwwroot/', import.meta.url);
@@ -24,7 +23,7 @@ function markup(kind, state) {
   if (['yolo', 'anomalib', 'ffmpeg'].includes(kind)) {
     const params = `<div class="ls-val-params">${fields}</div>`;
     const options = '<div class="ls-anomalib-inference-options">判定阈值与最小异常面积</div>';
-    return `<div class="ls-refined-page ls-validation-page"><main class="ls-val-console">${toolbar}${kind === 'anomalib' ? options : ''}${status}${kind === 'ffmpeg' ? status : ''}${kind === 'anomalib' ? '' : params}${body}</main></div>`;
+    return `<div class="ls-refined-page ls-validation-page"><main class="ls-val-console">${toolbar}${kind === 'anomalib' ? options : params}${status}${kind === 'ffmpeg' ? status : ''}${body}</main></div>`;
   }
   if (kind === 'joint') return `<div class="ls-refined-page ls-joint-page"><section class="ls-card ls-workspace-card ls-joint-preview-card"><div class="ls-joint-actions"><button class="btn btn-primary btn-sm">联合识别</button></div>${status}<div class="ls-joint-preview-body"><div>文件数量</div><div>图片预览</div></div></section></div>`;
   if (kind === 'project') return `<div class="ls-content"><div class="ls-page-head">项目图片</div>${status}<div class="ls-card">已上传图片</div></div>`;
@@ -33,21 +32,20 @@ function markup(kind, state) {
 }
 
 test('upload banners keep equal insets and one layout gap in every upload container', { timeout: 40000 }, async () => {
-  const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(`<!doctype html><html data-bs-theme="${url.searchParams.get('theme')}"><meta charset="utf-8"><style>${styles.join('\n')}</style><body style="padding:12px">${markup(url.searchParams.get('kind'), url.searchParams.get('state'))}</body></html>`);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ headless: true });
   const evidence = [], failures = [];
   const folder = new URL('../bin/upload-spacing/', import.meta.url);
   await mkdir(folder, { recursive: true });
   try {
     const page = await browser.newPage();
+    // 样式只解析一次，每种组合都重建整段 DOM，测量实际的动画与间距。
+    await page.setContent(`<!doctype html><html><meta charset="utf-8"><style>${styles.join('\n')}</style><body style="padding:12px"></body></html>`);
     for (const width of [1987, 390]) for (const theme of ['dark', 'light']) for (const kind of ['yolo', 'anomalib', 'joint', 'project', 'model', 'logo', 'ffmpeg']) for (const state of ['preparing', 'uploading', 'processing', 'paused', 'failed']) {
-      await page.setViewportSize({ width, height: 950 });
-      await page.goto(`http://127.0.0.1:${server.address().port}/?kind=${kind}&theme=${theme}&state=${state}`);
+      if (page.viewportSize().width !== width) await page.setViewportSize({ width, height: 950 });
+      await page.evaluate(({ theme, html }) => {
+        document.documentElement.dataset.bsTheme = theme;
+        document.body.innerHTML = html;
+      }, { theme, html: markup(kind, state) });
       // 排除页面入场 transform 对父子坐标的瞬时影响，上传动画仍继续运行。
       await page.locator('.ls-upload-status').first().waitFor();
       await page.evaluate(async () => {
@@ -85,5 +83,5 @@ test('upload banners keep equal insets and one layout gap in every upload contai
     }
     await writeFile(new URL('measurements.json', folder), JSON.stringify(evidence, null, 2));
     assert.deepEqual(failures, []);
-  } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  } finally { await browser.close(); }
 });

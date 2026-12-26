@@ -22,19 +22,21 @@ public class YoloPoseViewModel : YoloDetectViewModel
     /// </summary>
     public override async Task V_ImageAsync(ItemsControlBody item, CancellationToken token = default)
     {
+        ResultImage = null;
         await Task.Run(async () =>
         {
             try
             {
 
-                using SKImage image = SKImage.FromEncodedData(item.Path);
+                var bytes = await File.ReadAllBytesAsync(item.Path, token);
+                using var image = SKImage.FromEncodedData(bytes) ?? throw new InvalidDataException(item.Path);
                 var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
                 OperateResult operateResult = await RunIdentityAsync(OnnxType.PoseEstimation, new PoseEstimationData
                 {
                     Confidence = Confidence,
                     Iou = Iou,
-                    File = image.Encode().ToArray()
+                    File = bytes
                 }, token);
                 List<PoseEstimation> results = operateResult.GetPoseEstimationResult()?.ToPoseEstimation() ?? new List<PoseEstimation>();
                 List<PoseEstimation> newResults = new List<PoseEstimation>();
@@ -47,10 +49,6 @@ public class YoloPoseViewModel : YoloDetectViewModel
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("标签")} : {results[i].Label.Name}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("准度")} : {results[i].Confidence}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("坐标")} : {results[i].BoundingBox.ToString()}";
-                        if (Statistics)
-                        {
-                            Confidences.Add(results[i].Confidence);
-                        }
                         bool fall = fallDetector.IsPersonFallen(FallDetector.ToBodyModelList(results[i].KeyPoints), image.Height);
                         msg += $"\r\n<{i + 1}> 状态 : {(fall ? "跌倒" : "未跌倒")}";
                         if (fall)
@@ -62,9 +60,10 @@ public class YoloPoseViewModel : YoloDetectViewModel
                 msg += $"\r\n-------------------------------------------------------------------";
                 using SKBitmap resultImage = image.Draw(results, new PoseDrawingOptions { KeyPointMarkers = new PoseEstimationCustomKeyPointColorHandler().GetKeyPoints(), PoseConfidence = Confidence, BorderThickness = 3 });   //绘制所有
                 //using SKBitmap resultImage = image.Draw(newResults, new PoseDrawingOptions { KeyPointMarkers = CustomKeyPointColorMap.KeyPoints, PoseConfidence = Confidence });  //只绘制跌倒
-                ResultImage = await ConvertSKImageToImageSourceAsync(resultImage);
+                await PublishAsync(resultImage, results.Select(result => (double)result.Confidence), token);
                 await msgShow(msg);
             }
+            catch (Exception) when (token.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 await msgShow($"{App.LanguageOperate.GetLanguageValue("验证图片异常")}:{ex.Message}");

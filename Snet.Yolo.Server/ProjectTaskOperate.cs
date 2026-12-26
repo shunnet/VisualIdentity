@@ -172,6 +172,28 @@ namespace Snet.Yolo.Server
             return await operate.QueryAsync<TaskData>(c => c.projectId == projectId, token);
         }
 
+        /// <summary>按任务顺序读取工程快照。显式区分空工程和读取失败，防止错误的空快照覆盖已有标注。</summary>
+        /// <param name="projectId">工程数据库主键。</param>
+        /// <param name="token">取消令牌。</param>
+        public async Task<List<TaskData>> ReadTaskSnapshotsAsync(int projectId, CancellationToken token = default)
+        {
+            var init = await InitAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!init.Status) { throw new InvalidOperationException(init.Message); }
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(DbPath, PublicHandler.DefaultDBName)}");
+            await connection.OpenAsync(token);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT [taskIndex], [dataJson] FROM [task] WHERE [projectId] = @projectId ORDER BY [taskIndex]";
+            AddParameter(command, "@projectId", projectId);
+            var rows = new List<TaskData>();
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+            {
+                rows.Add(new TaskData { projectId = projectId, taskIndex = reader.GetInt32(0), dataJson = reader.GetString(1) });
+            }
+            return rows;
+        }
+
         /// <inheritdoc/>
         public override void Dispose()
         {

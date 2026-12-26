@@ -14,6 +14,7 @@ test("the project label filter is saved before a refresh or server round trip", 
     }
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end(`<!doctype html><script src="/snet-image.js"></script>
+      <input id="project-task-search" data-project-id="alpha">
       <select id="project-label-filter" data-project-id="alpha"><option value="">All</option><option>纸 + 棉</option></select>`);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -22,6 +23,14 @@ test("the project label filter is saved before a refresh or server round trip", 
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage();
     const base = "http://127.0.0.1:" + server.address().port;
+    await page.goto(base + "/project/alpha?page=2&q=sample");
+    await page.evaluate(() => window.snetRememberProjectList("alpha"));
+    assert.equal(await page.evaluate(() => window.snetReadProjectListQuery("alpha")), "page=2&q=sample");
+    assert.equal(await page.evaluate(() => window.snetReadProjectListQuery("beta")), "");
+    await page.fill("#project-task-search", "木 + 棉");
+    await page.reload();
+    assert.equal(new URL(page.url()).searchParams.get("q"), "木 + 棉");
+    assert.equal(new URL(page.url()).searchParams.get("page"), null);
     await page.goto(base + "/project/alpha?page=2&q=sample");
     const saved = await page.evaluate(() => {
       history.replaceState({ index: 2 }, "");
@@ -35,6 +44,7 @@ test("the project label filter is saved before a refresh or server round trip", 
     await page.reload();
     assert.equal(await page.evaluate(() => window.snetReadProjectLabelFilter("alpha")), "纸 + 棉");
     await page.goto(base + "/project/beta");
+    assert.equal(await page.evaluate(() => window.snetReadProjectListQuery("alpha")), "q=sample");
     assert.equal(await page.evaluate(() => window.snetReadProjectLabelFilter("beta")), null);
     await page.goto(base + "/project/alpha?label=other");
     assert.equal(await page.evaluate(() => window.snetReadProjectLabelFilter("alpha")), "other");

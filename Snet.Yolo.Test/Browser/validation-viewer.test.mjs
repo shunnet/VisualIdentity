@@ -77,6 +77,19 @@ test("validation viewers preserve native image detail when zoomed from fit", asy
         return difference / (canvas.width - 1);
       }, { png: zoomed.toString("base64"), clip });
       assert.ok(contrast > 230, `${kind} native-pixel contrast was ${contrast}/255`);
+      // 旧页面延迟释放时应保留新查看器，当前查看器释放后不能遗留阻止拖拽的监听。
+      const lifecycle = await page.evaluate(async () => {
+        const viewer = await import("/draw.js");
+        const stage = document.getElementById("stage");
+        const previous = viewer.attachImageViewer("stage", "media", "");
+        const current = viewer.attachImageViewer("stage", "media", "");
+        const drag = () => stage.dispatchEvent(new Event("dragstart", { cancelable: true }));
+        viewer.detachImageViewer("stage", previous);
+        const whileOpen = drag();
+        viewer.detachImageViewer("stage", current);
+        return [whileOpen, drag()];
+      });
+      assert.deepEqual(lifecycle, [false, true]);
     }
   } finally {
     await browser?.close();

@@ -26,13 +26,13 @@ else
             @foreach (var item in NavItems)
             {
                 var path = Nav.ToBaseRelativePath(Nav.Uri); if (!path.StartsWith("/")) { path = "/" + path; } var active = IsNavigationActive(item.Href, path);
-                <a class="ls-side-item @(active ? "active" : null)" href="@item.Href" @onclick="() => NavTo(item.Href)" title="@Language.Translate(item.TextKey)" aria-current="@(active ? "page" : null)">
+                <a class="ls-side-item @(active ? "active" : null)" href="@item.Href" @onclick="CloseMobileNav" title="@Language.Translate(item.TextKey)" aria-current="@(active ? "page" : null)">
                     <i class="bi @item.Icon" aria-hidden="true"></i><span class="ls-side-text">@Language.Translate(item.TextKey)</span>
                 </a>
             }
         </nav>
         <div class="ls-side-settings-wrap">
-            <a class="ls-side-item @(SettingsActive ? "active" : null)" href="/settings" @onclick='() => NavTo("/settings")' title='@Language.Translate("Settings")' aria-current='@(SettingsActive ? "page" : null)'>
+            <a class="ls-side-item @(SettingsActive ? "active" : null)" href="/settings" @onclick="CloseMobileNav" title='@Language.Translate("Settings")' aria-current='@(SettingsActive ? "page" : null)'>
                 <i class="bi bi-gear" aria-hidden="true"></i><span class="ls-side-text">@Language.Translate("Settings")</span>
             </a>
         </div>
@@ -130,7 +130,6 @@ else
     private async Task ToggleNav() { _collapsed = !_collapsed; await LocalStorageSet("ls-nav-collapsed", _collapsed ? "1" : "0"); }
     private void ToggleMobileNav() { _mobileOpen = !_mobileOpen; }
     private void CloseMobileNav() { _mobileOpen = false; }
-    private void NavTo(string href) { CloseMobileNav(); Nav.NavigateTo(href); }
     private void OnLangChanged() => _ = InvokeAsync(StateHasChanged);
     public void Dispose() { Language.LanguageChanged -= OnLangChanged; Uploads.Changed -= OnUploadsChanged; Appearance.Changed -= OnLangChanged; }
 

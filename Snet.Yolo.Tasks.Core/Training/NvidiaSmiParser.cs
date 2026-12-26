@@ -24,7 +24,8 @@ public static class NvidiaSmiParser
             // 降级查询则为 name, driver_version, memory.total（列数不同，必须按表头定位）。
             if (header is null && cols[0].Equals("name", StringComparison.OrdinalIgnoreCase))
             {
-                header = cols.Select(c => c.ToLowerInvariant()).ToArray();
+                // 默认 CSV 的显存列为 memory.total [MiB]，旧版驱动也可能不附带单位。
+                header = cols.Select(c => c.Split('[', 2)[0].TrimEnd()).ToArray();
                 continue;
             }
             if (cols.Length < 2) { continue; }

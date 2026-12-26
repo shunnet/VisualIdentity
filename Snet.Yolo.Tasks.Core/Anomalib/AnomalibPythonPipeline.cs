@@ -560,10 +560,35 @@ public static class AnomalibPythonPipeline
             return default if array is None or array.size == 0 else float(array.reshape(-1)[0])
 
 
+        def sample_scalar(value, name: str) -> float:
+            """单图校准要求恰好一个有效输出，避免空标签按正常处理或批量输出只比较第一项。"""
+            array = as_numpy(value)
+            if array is None or array.size != 1:
+                raise ValueError(f"{name} 必须为单个数值。")
+            result = float(array.item())
+            if not np.isfinite(result):
+                raise ValueError(f"{name} 出现非有限数值。")
+            if name == "pred_label" and result not in (0.0, 1.0):
+                raise ValueError("pred_label 必须为二值标签。")
+            return result
+
+
+        def binary_mask(value) -> np.ndarray:
+            """单张图只允许一张非空二值掩码；保留末两维，不能把宽或高为 1 的像素轴也压掉。"""
+            array = as_numpy(value)
+            if array is None or array.ndim < 2 or not array.size or any(n != 1 for n in array.shape[:-2]):
+                raise ValueError("模型必须返回单张非空二维掩码。")
+            if array.dtype != np.bool_ and not np.logical_or(array == 0, array == 1).all():
+                raise ValueError("模型掩码包含非二值或非有限数值。")
+            return array.reshape(array.shape[-2:]).astype(bool, copy=False)
+
+
         def mask_iou(left, right) -> float:
-            """计算二值掩码交并比，两个空掩码视为完全一致。"""
-            left_mask = as_numpy(left).astype(bool).squeeze()
-            right_mask = as_numpy(right).astype(bool).squeeze()
+            """在同一像素网格计算交并比，禁止广播伪造匹配；两个全背景掩码视为一致。"""
+            left_mask = binary_mask(left)
+            right_mask = binary_mask(right)
+            if left_mask.shape != right_mask.shape:
+                raise ValueError(f"模型掩码尺寸不一致：PyTorch {left_mask.shape}，ONNX {right_mask.shape}。")
             intersection = np.logical_and(left_mask, right_mask).sum()
             union = np.logical_or(left_mask, right_mask).sum()
             return 1.0 if union == 0 else float(intersection / union)
@@ -736,12 +761,10 @@ public static class AnomalibPythonPipeline
                     onnx_mask = find_output(onnx_outputs, "pred_mask", "prediction_mask")
                     if onnx_score is None or onnx_label is None or onnx_mask is None:
                         raise RuntimeError("ONNX is missing pred_score, pred_label, or pred_mask")
-                    torch_score = scalar(torch_result.pred_score, float("nan"))
-                    exported_score = scalar(onnx_score, float("nan"))
-                    if not np.isfinite(torch_score) or not np.isfinite(exported_score):
-                        raise RuntimeError("模型返回非有限的整图异常分数。")
-                    torch_label = bool(scalar(torch_result.pred_label))
-                    exported_label = bool(scalar(onnx_label))
+                    torch_score = sample_scalar(torch_result.pred_score, "pred_score")
+                    exported_score = sample_scalar(onnx_score, "pred_score")
+                    torch_label = bool(sample_scalar(torch_result.pred_label, "pred_label"))
+                    exported_label = bool(sample_scalar(onnx_label, "pred_label"))
                     score_difference = abs(torch_score - exported_score)
                     iou = mask_iou(torch_result.pred_mask, onnx_mask)
                     if not np.isfinite(iou):

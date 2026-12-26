@@ -294,6 +294,8 @@ h2 { font-size: 1.7rem; }
 
 /* 页面头：所有内容页统一节奏 */
 .ls-page-head {
+  /* 内容区纵向滚动时保留换行后的实际高度，防止后续卡片遮住操作按钮。 */
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--ls-gap-layout); margin-bottom: var(--ls-gap-layout); min-height: 44px;
   flex-wrap: wrap;

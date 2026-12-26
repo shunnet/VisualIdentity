@@ -1,6 +1,7 @@
 ﻿namespace Snet.Yolo.Tasks.Core.Training;
 
 using System;
+using System.Globalization;
 
 /// <summary>
 /// GPU 计算能力和驱动版本到 PyTorch CUDA wheel 的映射。
@@ -92,11 +93,12 @@ public static class CudaMapping
     /// <summary>已知存在 GPU 但无法确定计算能力时的保守通道（不要静默降级为 CPU）。</summary>
     public static string MapUnknown() => ConservativeChannel;
 
-    /// <summary>常见 compute_cap 可能形如 8.6 / 6.1，返回有效数值。</summary>
+    /// <summary>独立于宿主区域解析算力，兼容小数逗号，禁止把小数点当作千位分隔符。</summary>
     public static double? TryParse(string? computeCap)
     {
         if (string.IsNullOrWhiteSpace(computeCap)) { return null; }
         var s = computeCap.Trim().Replace(",", ".");
-        return double.TryParse(s, out var v) ? v : null;
+        return double.TryParse(s, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value) && value > 0 ? value : null;
     }
 }

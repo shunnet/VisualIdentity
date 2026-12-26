@@ -297,7 +297,7 @@ export async function cancelUpload(id) {
 export function queueDownload(url) {
   const parsed = new URL(url, location.href);
   parsed.searchParams.set('persistent', '1');
-    parsed.searchParams.set('transfer', crypto.randomUUID ? crypto.randomUUID().replaceAll('-', '') : Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''));
+  parsed.searchParams.set('transfer', crypto.randomUUID ? crypto.randomUUID().replaceAll('-', '') : Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''));
   const id = `download-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const entry = { id, owner, kind: 'download', url: parsed.pathname + parsed.search };
   store('readwrite', storage => storage.put(entry)).then(() => resumeDownload(entry))
@@ -320,6 +320,15 @@ async function resumeDownload(entry) {
       result = await api(`/api/transfers/downloads/${result.id}`);
     }
     if (result.state === 'cancelled') { await store('readwrite', storage => storage.delete(entry.id)); clearNotice(entry.id); return; }
+    if (result.state === 'failed') {
+      // 服务端按 transfer 幂等返回同一终态。只在用户主动重试时换新标识，避免刷新后反复生成大文件。
+      await store('readwrite', storage => storage.delete(entry.id));
+      notice(entry.id, result.error || '下载准备失败。', () => {
+        clearNotice(entry.id);
+        queueDownload(entry.url);
+      }, '重新下载');
+      return;
+    }
     if (result.state !== 'ready') throw new Error(result.error ?? '下载准备失败。');
     const link = document.createElement('a'); link.href = `/api/transfers/downloads/${result.id}/file`;
     link.style.display = 'none'; document.body.append(link); link.click(); link.remove();

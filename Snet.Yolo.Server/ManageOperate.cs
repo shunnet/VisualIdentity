@@ -40,6 +40,9 @@ namespace Snet.Yolo.Server
         private readonly SemaphoreSlim _initLock = new(1, 1);
         private int _disposeState;
 
+        /// <summary>各实例共享同一 SQLite 模型表。串行执行显式删除，避免另一请求在文件暂存期间删除登记。</summary>
+        private static readonly SemaphoreSlim DeleteGate = new(1, 1);
+
         /// <summary>
         /// 数据库路径
         /// </summary>
@@ -145,10 +148,13 @@ namespace Snet.Yolo.Server
             name += "_" + Guid.NewGuid().ToString("N")[..8];
             if (trainedAtUtc is DateTime time) { name = models.TrainingModelName.Append(name, time); }
             var path = Path.Combine(directory, name + ".onnx");
+            // CreateNew 可能因重名失败。仅在本次请求确实创建了文件时才拥有清理权。
+            var created = false;
             try
             {
                 await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
+                    created = true;
                     await source.CopyToAsync(file, token);
                 }
                 normalizeMetadata?.Invoke(path);
@@ -158,7 +164,7 @@ namespace Snet.Yolo.Server
             }
             catch
             {
-                try { File.Delete(path); } catch { }
+                if (created) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                 throw;
             }
         }
@@ -200,6 +206,14 @@ namespace Snet.Yolo.Server
         {
             var init = await InitAsync(token);
             if (!init.Status) return init;
+            await DeleteGate.WaitAsync(token).ConfigureAwait(false);
+            try { return await DeleteCoreAsync(owner, index, deleteFile, token).ConfigureAwait(false); }
+            finally { DeleteGate.Release(); }
+        }
+
+        /// <summary>在删除锁内查询登记、暂存文件并提交或回滚，等待中的删除请求必须重新读取最新记录。</summary>
+        private async Task<OperateResult> DeleteCoreAsync(string owner, int index, bool deleteFile, CancellationToken token)
+        {
             string? originalPath = null;
             string? stagedPath = null;
             if (deleteFile)
@@ -219,17 +233,27 @@ namespace Snet.Yolo.Server
                     return result;
                 }
             }
-            var deleted = await operate.DeleteAsync<OnnxData>(c => c.owner == owner && c.index == index, token);
-            if (!deleted.Status && stagedPath is not null && originalPath is not null)
+            // 文件已暂存。数据库返回失败、取消或抛出异常时均恢复原路径。
+            var committed = false;
+            try
             {
-                try { File.Move(stagedPath, originalPath); } catch { }
+                token.ThrowIfCancellationRequested();
+                var deleted = await operate.DeleteAsync<OnnxData>(c => c.owner == owner && c.index == index, token);
+                committed = deleted.Status;
                 return deleted;
             }
-            if (deleted.Status && stagedPath is not null)
+            finally
             {
-                try { File.Delete(stagedPath); } catch { }
+                if (stagedPath is not null && originalPath is not null)
+                {
+                    if (committed)
+                    {
+                        // 数据库已提交，清理暂存文件失败时不可将已删除的模型重新暴露给调用者。
+                        try { File.Delete(stagedPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
+                    else { File.Move(stagedPath, originalPath); }
+                }
             }
-            return deleted;
         }
 
         /// <inheritdoc/>
@@ -265,7 +289,7 @@ namespace Snet.Yolo.Server
             return await operate.QueryAsync<OnnxData>(c => c.owner == owner, token);
         }
 
-        /// <summary>仅返回指定用户仍存在于磁盘的模型，并清理失效登记。</summary>
+        /// <summary>只列出指定用户当前可用的模型。暂存删除、挂载中断等情况也会造成文件暂时不可见，读取列表不得删除登记。</summary>
         public async Task<IReadOnlyList<OnnxData>> ListAvailableByOwnerAsync(string owner, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(owner);
@@ -276,7 +300,6 @@ namespace Snet.Yolo.Server
             {
                 token.ThrowIfCancellationRequested();
                 if (File.Exists(Path.Combine(model.path ?? "", model.name ?? ""))) { available.Add(model); }
-                else { await DeleteAsync(owner, model.index, true, token); }
             }
             return available;
         }

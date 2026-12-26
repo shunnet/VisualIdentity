@@ -28,6 +28,41 @@
     try { window.history.replaceState(window.history.state, "", url); } catch (err) { /* 地址栏不影响功能 */ }
   };
 
+  // 搜索和页码只在当前标签页内按工程记忆。只恢复这两个参数，不重开已关闭的弹窗。
+  const listKey = projectId => "snet.project.list." + projectId;
+  function listQuery(params) {
+    const query = new URLSearchParams();
+    const page = Number(params.get("page"));
+    if (Number.isInteger(page) && page > 1 && page <= 2147483647) { query.set("page", String(page)); }
+    const search = params.get("q");
+    if (search) { query.set("q", search); }
+    return query.toString();
+  }
+  window.snetRememberProjectList = function (projectId) {
+    try {
+      const address = new URL(location.href);
+      if (decodeURIComponent(address.pathname) !== "/project/" + projectId) { return; }
+      const query = listQuery(address.searchParams);
+      if (query) { sessionStorage.setItem(listKey(projectId), query); }
+      else { sessionStorage.removeItem(listKey(projectId)); }
+    } catch { /* 禁用会话存储时，沿用地址栏状态。 */ }
+  };
+  window.snetReadProjectListQuery = function (projectId) {
+    try { return listQuery(new URLSearchParams(sessionStorage.getItem(listKey(projectId)) || "")); }
+    catch { return ""; }
+  };
+  // 输入时同步更新地址，避免立即刷新或跳转时服务器尚未收到 change 事件。
+  document.addEventListener("input", event => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.id !== "project-task-search" || !input.dataset.projectId) { return; }
+    const address = new URL(location.href);
+    address.searchParams.delete("page");
+    if (input.value) { address.searchParams.set("q", input.value); }
+    else { address.searchParams.delete("q"); }
+    window.snetReplaceUrl(address);
+    window.snetRememberProjectList(input.dataset.projectId);
+  }, true);
+
   const projectLabelKey = projectId => "snet.project.label." + projectId;
   window.snetReadProjectLabelFilter = function (projectId) {
     const address = new URL(window.location.href);
@@ -52,5 +87,6 @@
     else { address.searchParams.delete("label"); }
     window.snetStoreProjectLabelFilter(select.dataset.projectId, select.value);
     window.snetReplaceUrl(address);
+    window.snetRememberProjectList(select.dataset.projectId);
   }, true);
 })();

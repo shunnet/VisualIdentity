@@ -6,7 +6,7 @@ public sealed record GpuInfo(string Name, string ComputeCap, string DriverVersio
     /// <summary>Whether a GPU name was detected.</summary>
     public bool HasGpu => !string.IsNullOrWhiteSpace(Name);
     /// <summary>Parsed CUDA compute capability, when available.</summary>
-    public double? ComputeCapParsed => double.TryParse(ComputeCap, out var v) ? v : null;
+    public double? ComputeCapParsed => CudaMapping.TryParse(ComputeCap);
     /// <summary>NVIDIA 驱动报告的 CUDA 核心数量。</summary>
     public uint? CudaCoreCount { get; init; }
     /// <summary>NVIDIA 驱动报告的最大图形时钟，单位 MHz。</summary>

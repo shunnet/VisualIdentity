@@ -52,10 +52,11 @@
         <div class="ls-val-models">
             @foreach (var m in _models)
             {
-                <div class="ls-model-item @(_sel?.index == m.index ? "active" : null)" @onclick="() => SelectModel(m)">
+                <div class="ls-model-item @(_sel?.index == m.index ? "active" : null)" role="button" tabindex="0" aria-pressed="@(_sel?.index == m.index)"
+                     @onclick="() => SelectModel(m)" @onkeydown="e => SelectModelByKeyboardAsync(e, m)">
                     <div class="ls-model-row">
                         <div class="ls-model-txt"><div class="fw-semibold" title="@ValidationModelDisplayName.ForYolo(m)">@ValidationModelDisplayName.ForYolo(m)</div><div class="small text-secondary">@m.onnxType</div></div>
-                        <div class="ls-model-actions">
+                        <div class="ls-model-actions" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                             <a class="btn btn-icon-sm btn-outline-secondary" href="/api/models/@m.index/download" title="@Language.Translate("ExportModel")" aria-label="@($"{Language.Translate("ExportModel")}: {ValidationModelDisplayName.ForYolo(m)}")" download><i class="bi bi-download" aria-hidden="true"></i></a>
                             <button class="btn btn-icon-sm btn-outline-danger" @onclick="() => Del(m.index)" title="@Language.Translate("Delete")" aria-label="@($"{Language.Translate("Delete")}: {ValidationModelDisplayName.ForYolo(m)}")"><i class="bi bi-trash" aria-hidden="true"></i></button>
                         </div>
@@ -309,18 +310,18 @@
 
 @if (_showAdd)
 {
-  <div class="modal show d-block" tabindex="-1">
+  <div class="modal show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="yolo-add-model-title">
     <div class="modal-dialog modal-dialog-centered">
       <div class="modal-content">
-        <div class="modal-header"><h5 class="modal-title"><i class="bi bi-plus-circle" aria-hidden="true"></i><LangText Key="AddModel" /></h5><button class="btn-close" @onclick="CloseAddModel" aria-label="@Language.Translate("Close")"></button></div>
+        <div class="modal-header"><h5 id="yolo-add-model-title" class="modal-title"><i class="bi bi-plus-circle" aria-hidden="true"></i><LangText Key="AddModel" /></h5><button class="btn-close" @onclick="CloseAddModel" aria-label="@Language.Translate("Close")"></button></div>
         <div class="modal-body">
           <div class="mb-3">
-            <label class="ls-field-label"><LangText Key="ModelName" /></label>
-            <input class="form-control" autofocus value="@Uploads.Draft.ModelName" @oninput="e => SetDraft(draft => draft.ModelName = e.Value?.ToString() ?? string.Empty)" />
+            <label class="ls-field-label" for="yolo-model-name"><LangText Key="ModelName" /></label>
+            <input id="yolo-model-name" class="form-control" autofocus value="@Uploads.Draft.ModelName" @oninput="e => SetDraft(draft => draft.ModelName = e.Value?.ToString() ?? string.Empty)" />
           </div>
           <div class="mb-3">
-            <label class="ls-field-label"><LangText Key="Describe" /></label>
-            <input class="form-control" value="@Uploads.Draft.ModelDescribe" @oninput="e => SetDraft(draft => draft.ModelDescribe = e.Value?.ToString() ?? string.Empty)" />
+            <label class="ls-field-label" for="yolo-model-description"><LangText Key="Describe" /></label>
+            <input id="yolo-model-description" class="form-control" value="@Uploads.Draft.ModelDescribe" @oninput="e => SetDraft(draft => draft.ModelDescribe = e.Value?.ToString() ?? string.Empty)" />
           </div>
           <div class="mb-3">
             <label class="ls-field-label"><LangText Key="ModelType" /></label>
@@ -622,7 +623,7 @@
     {
       if (_viewerOpen)
       {
-        try { await _drawModule.InvokeVoidAsync("detachImageViewer"); } catch (JSDisconnectedException) { }
+        try { await _drawModule.InvokeVoidAsync("detachImageViewer", "val-viewer", _viewerGeneration); } catch (JSDisconnectedException) { }
       }
       try { await _drawModule.DisposeAsync(); } catch (JSDisconnectedException) { }
     }
@@ -646,6 +647,10 @@
     _hardwareNoticeShown = true;
     AddLiteralLog("WARN " + notice);
   }
+  /// <summary>与 Anomalib 模型卡片使用相同的键盘选择规则。下载与删除按钮独立处理事件。</summary>
+  private Task SelectModelByKeyboardAsync(KeyboardEventArgs args, OnnxData model)
+    => args.Key is "Enter" or " " ? SelectModel(model) : Task.CompletedTask;
+
   private async Task SelectModel(OnnxData m)
   {
     if (_sel?.index == m.index) { return; }  // 重复点击当前模型忽略

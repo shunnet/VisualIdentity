@@ -36,13 +36,15 @@ namespace Snet.Yolo.Api
             builder.Services.Configure<ConfigModel>(configuration);
 
             builder.Services.AddSingleton(new PoseEstimationCustomKeyPointColorHandler());
-            builder.Services.AddSingleton<InferenceSessionCache>();
+            builder.Services.AddSingleton(provider => new InferenceSessionCache(
+                TimeProvider.System, provider.GetRequiredService<OnnxRuntimeSettingsStore>().Current.IdleTimeoutSeconds));
             builder.Services.AddSingleton(provider => new OnnxRuntimeSettingsStore(
                 Path.Combine(AppContext.BaseDirectory, "wwwroot", "settings", "onnx-runtime.json"),
                 new OnnxRuntimeSettings
                 {
                     Hardware = builder.Configuration.GetValue("OnnxRuntime:Hardware", OnnxRuntimeHardware.Cuda),
                     GpuId = builder.Configuration.GetValue("OnnxRuntime:GpuId", 0),
+                    IdleTimeoutSeconds = builder.Configuration.GetValue("OnnxRuntime:IdleTimeoutSeconds", InferenceIdleTimeout.DefaultSeconds),
                 }, provider.GetRequiredService<ILogger<OnnxRuntimeSettingsStore>>()));
             builder.Services.AddSingleton<OnnxRuntimeService>();
 

@@ -22,6 +22,30 @@ class CalibrationModel(torch.nn.Module):
         return InferenceBatch(pred_score=score, anomaly_map=mask.float(), pred_label=score > 0.5, pred_mask=mask)
 
 
+@pytest.mark.parametrize("invalid", [None, [], [0, 0], [np.nan], [0.5]])
+def test_single_image_requires_one_binary_label(tmp_path, invalid):
+    """缺失、批量和非二值输出不能转换成单图标签。"""
+    pipeline = load_pipeline(tmp_path)
+    with pytest.raises(ValueError):
+        pipeline.sample_scalar(invalid, "pred_label")
+
+
+@pytest.mark.parametrize("invalid", [
+    np.ones((1, 4, 1)), np.empty((0, 4)), np.full((4, 4), np.nan), np.full((4, 4), 0.3),
+])
+def test_mask_parity_rejects_broadcast_or_invalid_values(tmp_path, invalid):
+    """禁止错误尺寸的广播或非二值到 bool 的隐式转换产生虚假的完美 IoU。"""
+    pipeline = load_pipeline(tmp_path)
+    with pytest.raises(ValueError):
+        pipeline.mask_iou(np.ones((1, 4, 4), dtype=bool), invalid)
+
+
+def test_mask_parity_accepts_singleton_channel_and_single_pixel_width(tmp_path):
+    """兼容批次轴、单通道轴及合法的一像素宽掩码。"""
+    pipeline = load_pipeline(tmp_path)
+    assert pipeline.mask_iou(np.zeros((1, 1, 4, 1)), np.zeros((4, 1))) == 1.0
+
+
 def test_sample_failures_are_logged_and_remaining_images_are_checked(tmp_path, monkeypatch, capsys):
     """第 1 张误报、第 2 张推理错误后，仍完整校准第 3 张并记录原始分数。"""
     import onnxruntime

@@ -7,6 +7,8 @@
 @using Snet.Yolo.Tasks.Core.Training
 @using Snet.Yolo.Tasks.Core.Workspace
 @inject WorkspaceService Workspaces
+@inject ILogger<Home> Logger
+@inject IJSRuntime Js
 @inject TrainingService Training
 @inject CurrentUserContext CurrentUser
 @inject NavigationManager Navigation
@@ -26,10 +28,10 @@
 @{ var types = ProjectTypeOptions; }
 @if (_showCreateModal)
 {
-    <div class="modal fade show d-block" tabindex="-1">
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="create-project-title">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title"><i class="bi bi-folder-plus"></i><LangText Key="CreateProjectTitle" /></h5><button type="button" class="btn-close" @onclick="CloseCreateModal"></button></div>
+                <div class="modal-header"><h5 id="create-project-title" class="modal-title"><i class="bi bi-folder-plus"></i><LangText Key="CreateProjectTitle" /></h5><button type="button" class="btn-close" aria-label="@Language.Translate("Close")" disabled="@_creating" @onclick="CloseCreateModal"></button></div>
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="ls-field-label"><LangText Key="AnnoType" /></label>
@@ -37,7 +39,7 @@
                             @foreach (var t in types)
                             {
                                 var isSel = _newProjectType == t.Value;
-                                <button type="button" class="ls-type-card @(isSel ? "active" : null)" @onclick="() => _newProjectType = t.Value" role="radio" aria-checked="@isSel">
+                                <button type="button" disabled="@_creating" class="ls-type-card @(isSel ? "active" : null)" @onclick="() => _newProjectType = t.Value" role="radio" aria-checked="@isSel">
                                     @if (isSel) { <i class="bi bi-check-lg ls-type-check"></i> }
                                     <i class="bi @t.Icon"></i>
                                     <span>@Language.Translate(t.Key)</span>
@@ -46,8 +48,8 @@
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="ls-field-label"><LangText Key="ProjectName" /></label>
-                        <input class="form-control" autofocus value="@_newProjectName" @oninput="e => _newProjectName = e.Value?.ToString() ?? String.Empty" />
+                        <label class="ls-field-label" for="yolo-project-name"><LangText Key="ProjectName" /></label>
+                        <input id="yolo-project-name" class="form-control" disabled="@_creating" autofocus value="@_newProjectName" @oninput="e => _newProjectName = e.Value?.ToString() ?? String.Empty" />
                     </div>
                     @if (!string.IsNullOrEmpty(_createErrorKey))
                     {
@@ -55,8 +57,8 @@
                     }
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" @onclick="CloseCreateModal"><i class="bi bi-x-lg"></i> <LangText Key="Cancel" /></button>
-                    <button type="button" class="btn btn-primary" @onclick="CreateImageProjectAsync"><i class="bi bi-plus-lg"></i> <LangText Key="Create" /></button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@_creating" @onclick="CloseCreateModal"><i class="bi bi-x-lg"></i> <LangText Key="Cancel" /></button>
+                    <button type="button" class="btn btn-primary" disabled="@_creating" @onclick="CreateImageProjectAsync"><i class="bi bi-plus-lg"></i> <LangText Key="Create" /></button>
                 </div>
             </div>
         </div>
@@ -91,7 +93,7 @@ else
                         <i class="bi @t.Icon ls-proj-cover-icon"></i>
                     }
                     <span class="ls-proj-type"><i class="bi @t.Icon"></i>@Language.Translate(t.Key)</span>
-                    <span class="ls-proj-actions" @onclick:stopPropagation="true">
+                    <span class="ls-proj-actions" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                         <button type="button" class="btn btn-icon-sm" title="@Language.Translate("TrainingMetrics")" aria-label="@Language.Translate("TrainingMetrics")" @onclick="() => OpenMetrics(project.Id)"><i class="bi bi-bar-chart-line"></i></button>
                         <button type="button" class="btn btn-icon-sm" title="@Language.Translate("TrainProject")" @onclick="() => OpenTrainAsync(project.Id)"><i class="bi bi-cpu"></i></button>
                         <button type="button" class="btn btn-icon-sm btn-outline-danger" title="@Language.Translate("Delete")" @onclick="() => DeleteProjectAsync(project.Id)"><i class="bi bi-trash"></i></button>
@@ -129,6 +131,8 @@ else
     private readonly List<WorkspaceProject> _projects = new();
     private string _owner = string.Empty;
     private bool _busy = true;
+    /// <summary>首次异步调用前锁定弹窗，避免重复提交或提交期间取消。</summary>
+    private bool _creating;
     private string? _confirmProjectId;
     private string _confirmProjectName = string.Empty;
 
@@ -176,7 +180,18 @@ else
         return string.Join('|', states.Select(status => status is null ? "-" : $"{status.Phase}:{status.Percent}"));
     }
 
-    private void OpenProjectAsync(string projectId) => Navigation.NavigateTo($"/project/{projectId}");
+    /// <summary>从卡片重新进入工程时带回本标签页的搜索与分页，直接打开的链接仍以自身查询参数为准。</summary>
+    private async Task OpenProjectAsync(string projectId)
+    {
+        string? query = null;
+        try { query = await Js.InvokeAsync<string>("snetReadProjectListQuery", projectId); }
+        catch (JSDisconnectedException) { return; }
+        catch (JSException error) { Logger.LogWarning(error, "无法恢复工程列表筛选条件"); }
+        if (_disposeCancellation.IsCancellationRequested) { return; }
+        var path = "/project/" + Uri.EscapeDataString(projectId);
+        Navigation.NavigateTo(string.IsNullOrEmpty(query) ? path : path + "?" + query);
+    }
+
     private void OpenTrainAsync(string projectId) => Navigation.NavigateTo(TrainingReturnNavigation.WithSource($"/train/{Uri.EscapeDataString(projectId)}", Navigation.Uri));
     /// <summary>打开该项目的训练指标页，返回时回到项目列表。</summary>
     private void OpenMetrics(string projectId) => Navigation.NavigateTo(TrainingReturnNavigation.WithSource($"/train-metrics/{Uri.EscapeDataString(projectId)}", Navigation.Uri));
@@ -184,7 +199,7 @@ else
     {
         if (e.Key == "Enter" || e.Code == "Enter" || e.Key == "NumpadEnter")
         {
-            Navigation.NavigateTo($"/project/{projectId}");
+            return OpenProjectAsync(projectId);
         }
         return Task.CompletedTask;
     }
@@ -229,7 +244,7 @@ else
         _showCreateModal = true;
     }
 
-    private void CloseCreateModal() => _showCreateModal = false;
+    private void CloseCreateModal() { if (!_creating) { _showCreateModal = false; } }
 
     private static string ConfigFor(string type)
         => YoloTaskRegistry.ConfigFor(type switch
@@ -245,27 +260,26 @@ else
 
     private async Task CreateImageProjectAsync()
     {
+        if (_creating || !_showCreateModal) { return; }
         var name = _newProjectName.Trim();
-        if (string.IsNullOrWhiteSpace(name))
+        if (name.Length == 0) { _createErrorKey = "NameRequired"; return; }
+        _creating = true;
+        var project = new WorkspaceProject { Name = name, LabelConfigXml = ConfigFor(_newProjectType) };
+        try
         {
-            _createErrorKey = "NameRequired";
+            if (!await Workspaces.TryCreateProjectAsync(project))
+            {
+                _createErrorKey = "NameDuplicate";
+                return;
+            }
+        }
+        catch (InvalidOperationException error)
+        {
+            Logger.LogError(error, "创建工程失败 {ProjectId}", project.Id);
+            _createErrorKey = "SaveFailed";
             return;
         }
-        var existing = await Workspaces.ListProjectsAsync();
-        if (existing.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
-        {
-            _createErrorKey = "NameDuplicate";
-            return;
-        }
-
-        _busy = true;
-        var project = new WorkspaceProject
-        {
-            Name = name,
-            LabelConfigXml = ConfigFor(_newProjectType),
-        };
-        await Workspaces.SaveProjectAsync(project);
-        await RefreshAsync();
+        finally { _creating = false; }
         _showCreateModal = false;
         Navigation.NavigateTo($"/project/{project.Id}");
     }

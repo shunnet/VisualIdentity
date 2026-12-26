@@ -102,6 +102,74 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
         finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
     }
 
+    /// <summary>服务恢复和在线追加均不得将缺失的暂存前缀补零。已完整接收的其他文件不必重传。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Upload_TruncatedPartRestartsOnlyThatFile(bool restart)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var workspace = Workspace();
+        var project = Project(ProjectKind.Yolo);
+        await workspace.SaveProjectAsync(project, token);
+        var transfers = new PersistentUploadService(factory.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<PersistentUploadService>.Instance);
+        var bytes = Png();
+        var half = bytes.Length / 2;
+        var job = await transfers.CreateAsync(Principal(), new(UploadKind.ProjectImages, project.Id, project.Id), new(),
+            [new("a.png", bytes.Length), new("b.png", bytes.Length)]);
+        var part = Path.Combine(AppContext.BaseDirectory, "transfers", "uploads", job.Id, "1.part");
+        try
+        {
+            await transfers.AppendAsync(job, 0, 0, new MemoryStream(bytes), token);
+            await transfers.AppendAsync(job, 1, 0, new MemoryStream(bytes[..half]), token);
+            await File.WriteAllBytesAsync(part, bytes[..2], token);
+            if (restart)
+            {
+                transfers = new PersistentUploadService(factory.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<PersistentUploadService>.Instance);
+                job = Assert.IsType<PersistentUpload>(transfers.Find(factory.Username, job.Id));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => transfers.AppendAsync(job, 1, half, new MemoryStream(bytes[half..]), token));
+            }
+            Assert.Equal(new long[] { bytes.Length, 0 }, job.Offsets);
+            await transfers.AppendAsync(job, 1, 0, new MemoryStream(bytes), token);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(part, token));
+            File.Delete(part);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => transfers.CompleteAsync(job, Principal()));
+            Assert.Equal(new long[] { bytes.Length, 0 }, job.Offsets);
+            Assert.Empty((await workspace.GetProjectAsync(project.Id, token))!.Tasks);
+        }
+        finally
+        {
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id);
+        }
+    }
+
+    /// <summary>进程中断的未完成下载在启动时清理临时文件，已发布缓存丢失不再误报就绪。</summary>
+    [Theory]
+    [InlineData("preparing")]
+    [InlineData("ready")]
+    public void Download_IncompleteCacheIsNotPublished(string state)
+    {
+        var job = new PersistentDownload { Owner = factory.Username, State = state };
+        var folder = Path.Combine(AppContext.BaseDirectory, "transfers", "downloads");
+        Directory.CreateDirectory(folder);
+        var manifest = Path.Combine(folder, job.Id + ".json");
+        var part = Path.Combine(folder, job.Id + ".bin.part");
+        try
+        {
+            File.WriteAllText(manifest, JsonSerializer.Serialize(job));
+            File.WriteAllText(part, "unfinished");
+            var restored = new PersistentDownloadService(factory.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<PersistentDownloadService>.Instance);
+            Assert.Equal("failed", restored.Find(job.Owner, job.Id)?.State);
+            Assert.False(File.Exists(part));
+        }
+        finally { File.Delete(manifest); File.Delete(part); }
+    }
+
     /// <summary>超长分块不能推进偏移，取消后不可追加且不会修改工程。</summary>
     [Fact]
     public async Task Upload_RejectsOversizeAndCancellationCleansParts()

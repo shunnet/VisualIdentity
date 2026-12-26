@@ -94,98 +94,110 @@ namespace Snet.Yolo.Api.Handler
             WriteIndented = true
         };
 
-        /// <summary>
-        /// 保存图片（同步、高性能、跨平台路径拼接）
-        /// </summary>
-        /// <typeparam name="T">泛型数据结果对象</typeparam>
-        /// <param name="result">结果图数据（字节数组）</param>
-        /// <param name="origina">原图数据（字节数组）</param>
-        /// <param name="data">结果数据对象，会序列化为 JSON</param>
-        /// <param name="type">检查类型（用于目录命名）</param>
-        /// <param name="configModel">配置（包含 BasePath、NameFormat、文件命名格式等）</param>
-        /// <returns>返回生成的 name（基于 configModel.NameFormat）</returns>
+        /// <summary>同步保存三件套。所有写入先落至临时文件，再按同一规则发布。</summary>
+        /// <typeparam name="T">可序列化的识别结果。</typeparam>
+        /// <param name="result">标注图。</param>
+        /// <param name="origina">原图。</param>
+        /// <param name="data">识别详情。</param>
+        /// <param name="type">任务类型。</param>
+        /// <param name="configModel">历史记录存储配置。</param>
+        /// <returns>历史记录名称。</returns>
         public static string SaveImage<T>(byte[] result, byte[] origina, T data, OnnxType type, ConfigModel configModel)
         {
-            // 一次性捕获时间字符串，避免多次调用 DateTime.Now
-            DateTime now = DateTime.Now;
-            string datePart = now.ToString("yyyy-MM-dd");
-            string name = now.ToString(configModel.NameFormat);
-
-            // 跨平台安全的路径拼接
-            string directory = Path.Combine(configModel.BasePath, datePart, type.ToString());
-            Directory.CreateDirectory(directory); // CreateDirectory 对已存在目录安全
-
-            // 使用 Path.Combine 构造文件路径（支持 Windows / Linux / macOS）
-            string resultPath = Path.Combine(directory, string.Format(configModel.ResultImageNamingFormat, name));
-            string detailsPath = Path.Combine(directory, string.Format(configModel.DetailsNamingFormat, name));
-            string originalPath = Path.Combine(directory, string.Format(configModel.OriginalImageNamingFormat, name));
-
-            // 使用 FileStream 写入（避免内部额外拷贝开销）
-            using (var fs = File.Create(resultPath))
-            {
-                fs.Write(result, 0, result.Length);
-            }
-
-            using (var fs = File.Create(originalPath))
-            {
-                fs.Write(origina, 0, origina.Length);
-            }
-
-            // 序列化 JSON 并写入
-            string json = data.ToJson(_jsonOptions);
-            File.WriteAllText(detailsPath, json);
-
-            return name;
-        }
-
-        /// <summary>
-        /// 保存图片（异步并行写盘版本，适合高并发/高吞吐场景）
-        /// </summary>
-        /// <typeparam name="T">泛型数据结果对象</typeparam>
-        /// <param name="result">结果图数据（字节数组）</param>
-        /// <param name="origina">原图数据（字节数组）</param>
-        /// <param name="data">结果数据对象，会序列化为 JSON</param>
-        /// <param name="type">检查类型（用于目录命名）</param>
-        /// <param name="configModel">配置（包含 BasePath、NameFormat、文件命名格式等）</param>
-        /// <param name="cancellationToken">取消文件写入的令牌。</param>
-        /// <returns>返回生成的 name（基于 configModel.NameFormat）</returns>
-        public static async Task<string> SaveImageAsync<T>(byte[] result, byte[] origina, T data, OnnxType type, ConfigModel configModel, CancellationToken cancellationToken = default)
-        {
-            DateTime now = DateTime.Now;
-            string datePart = now.ToString("yyyy-MM-dd");
-            string name = now.ToString(configModel.NameFormat) + "-" + Guid.NewGuid().ToString("N")[..8];
-
-            string directory = Path.Combine(configModel.BasePath, datePart, type.ToString());
-            Directory.CreateDirectory(directory);
-
-            string resultPath = Path.Combine(directory, string.Format(configModel.ResultImageNamingFormat, name));
-            string detailsPath = Path.Combine(directory, string.Format(configModel.DetailsNamingFormat, name));
-            string originalPath = Path.Combine(directory, string.Format(configModel.OriginalImageNamingFormat, name));
-
-            string json = data.ToJson(_jsonOptions);
-            var temporarySuffix = ".tmp-" + Guid.NewGuid().ToString("N");
-            var temporaryResult = resultPath + temporarySuffix;
-            var temporaryOriginal = originalPath + temporarySuffix;
-            var temporaryDetails = detailsPath + temporarySuffix;
+            var (name, files) = PrepareFiles(type, configModel, uniqueSuffix: false);
             try
             {
-                await Task.WhenAll(
-                    File.WriteAllBytesAsync(temporaryResult, result, cancellationToken),
-                    File.WriteAllBytesAsync(temporaryOriginal, origina, cancellationToken),
-                    File.WriteAllTextAsync(temporaryDetails, json, cancellationToken)).ConfigureAwait(false);
-                File.Move(temporaryResult, resultPath);
-                File.Move(temporaryOriginal, originalPath);
-                File.Move(temporaryDetails, detailsPath);
+                File.WriteAllBytes(files[0].Temporary, result);
+                File.WriteAllBytes(files[1].Temporary, origina);
+                File.WriteAllText(files[2].Temporary, data.ToJson(_jsonOptions));
+                Publish(files);
                 return name;
+            }
+            catch { CleanupTemporary(files); throw; }
+        }
+
+        /// <summary>并行暂存图片与详情。所有写入完成且请求未取消时才发布记录。</summary>
+        /// <typeparam name="T">可序列化的识别结果。</typeparam>
+        /// <param name="result">标注图。</param>
+        /// <param name="origina">原图。</param>
+        /// <param name="data">识别详情。</param>
+        /// <param name="type">任务类型。</param>
+        /// <param name="configModel">历史记录存储配置。</param>
+        /// <param name="cancellationToken">取消文件写入的令牌。</param>
+        /// <returns>包含并发防重后缀的历史记录名称。</returns>
+        public static async Task<string> SaveImageAsync<T>(byte[] result, byte[] origina, T data, OnnxType type, ConfigModel configModel, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (name, files) = PrepareFiles(type, configModel, uniqueSuffix: true);
+            try
+            {
+                var json = data.ToJson(_jsonOptions);
+                await Task.WhenAll(
+                    File.WriteAllBytesAsync(files[0].Temporary, result, cancellationToken),
+                    File.WriteAllBytesAsync(files[1].Temporary, origina, cancellationToken),
+                    File.WriteAllTextAsync(files[2].Temporary, json, cancellationToken)).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                Publish(files);
+                return name;
+            }
+            catch { CleanupTemporary(files); throw; }
+        }
+
+        /// <summary>读写和定期清理统一使用公历日期。文件名不能脱离当前任务的历史目录。</summary>
+        private static (string Name, (string Temporary, string Target)[] Files) PrepareFiles(OnnxType type, ConfigModel config, bool uniqueSuffix)
+        {
+            var now = DateTime.Now;
+            var date = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var name = now.ToString(config.NameFormat) + (uniqueSuffix ? "-" + Guid.NewGuid().ToString("N")[..8] : "");
+            var directory = Path.Combine(config.BasePath, date, type.ToString());
+            var suffix = ".tmp-" + Guid.NewGuid().ToString("N");
+
+            (string Temporary, string Target) Resolve(string format)
+            {
+                var file = string.Format(format, name);
+                if (string.IsNullOrWhiteSpace(file) || file is "." or ".." || file != Path.GetFileName(file))
+                    throw new InvalidDataException("历史记录命名格式必须生成单个文件名。");
+                var target = Path.Combine(directory, file);
+                return (target + suffix, target);
+            }
+
+            var files = new[] { Resolve(config.ResultImageNamingFormat), Resolve(config.OriginalImageNamingFormat), Resolve(config.DetailsNamingFormat) };
+            if (files.Select(file => file.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length)
+                throw new InvalidDataException("标注图、原图与详情的文件名不能重复。");
+            Directory.CreateDirectory(directory);
+            return (name, files);
+        }
+
+        /// <summary>详情最后发布。重名或移动失败时只回滚本次成功移动的文件，绝不删除冲突目标。</summary>
+        private static void Publish((string Temporary, string Target)[] files)
+        {
+            var committed = 0;
+            try
+            {
+                foreach (var file in files)
+                {
+                    File.Move(file.Temporary, file.Target);
+                    committed++;
+                }
             }
             catch
             {
-                foreach (var path in new[] { temporaryResult, temporaryOriginal, temporaryDetails, resultPath, originalPath, detailsPath })
-                {
-                    try { File.Delete(path); } catch { }
-                }
+                for (var i = 0; i < committed; i++) { TryDelete(files[i].Target); }
                 throw;
             }
+        }
+
+        /// <summary>仅清理本次请求的暂存文件。</summary>
+        private static void CleanupTemporary((string Temporary, string Target)[] files)
+        {
+            foreach (var file in files) { TryDelete(file.Temporary); }
+        }
+
+        /// <summary>回滚失败不应掩盖导致提交失败的原始异常。</summary>
+        private static void TryDelete(string path)
+        {
+            try { File.Delete(path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
 }

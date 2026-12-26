@@ -1,7 +1,6 @@
 ﻿using SkiaSharp;
 using Snet.Core.extend;
 using Snet.Model.data;
-using Snet.Utility;
 using Snet.Yolo.Server.handler;
 using Snet.Yolo.Server.@interface;
 using Snet.Yolo.Server.models.data;
@@ -80,13 +79,14 @@ namespace Snet.Yolo.Server
         /// <inheritdoc/>
         public async Task<OperateResult> RunAsync(IData data)
         {
-            return basics.IdentifyType switch
+            // 统一入口必须同时匹配请求与模型类型，错配时不解码图片，也不触碰推理提供程序。
+            return (basics.IdentifyType, data) switch
             {
-                OnnxType.ObjectDetection => await RunAsync(data.GetSource<ObjectDetectionData>(), tokenSource.Token),
-                OnnxType.Segmentation => await RunAsync(data.GetSource<SegmentationData>(), tokenSource.Token),
-                OnnxType.Classification => await RunAsync(data.GetSource<ClassificationData>(), tokenSource.Token),
-                OnnxType.PoseEstimation => await RunAsync(data.GetSource<PoseEstimationData>(), tokenSource.Token),
-                OnnxType.ObbDetection => await RunAsync(data.GetSource<ObbDetectionData>(), tokenSource.Token),
+                (OnnxType.ObjectDetection, ObjectDetectionData request) => await RunAsync(request, tokenSource.Token),
+                (OnnxType.Segmentation, SegmentationData request) => await RunAsync(request, tokenSource.Token),
+                (OnnxType.Classification, ClassificationData request) => await RunAsync(request, tokenSource.Token),
+                (OnnxType.PoseEstimation, PoseEstimationData request) => await RunAsync(request, tokenSource.Token),
+                (OnnxType.ObbDetection, ObbDetectionData request) => await RunAsync(request, tokenSource.Token),
                 _ => OperateResult.CreateFailureResult("识别类型错误")
             };
         }

@@ -131,10 +131,10 @@ else
             var done = IsClassify ? ClassifiedCount : LabeledCount;
             var remaining = _project.Tasks.Count - done;
           }
-          @(remaining <= 0
-            ? Language.Translate("ProgressAllDone")
-            : _project.Tasks.Count == 0
-              ? Language.Translate("NoTasksHint")
+          @(_project.Tasks.Count == 0
+            ? Language.Translate(IsClassify ? "NoClasses" : "NoTasksHint")
+            : remaining <= 0
+              ? Language.Translate("ProgressAllDone")
               : string.Format(System.Globalization.CultureInfo.CurrentCulture, Language.Translate("ProgressRemaining"), remaining))</span>
         </div>
         </div>
@@ -164,7 +164,7 @@ else
                 {
                   <i class="bi bi-folder2-fill ls-folder-ic"></i>
                 }
-                <div class="ls-folder-acts" @onclick:stopPropagation="true">
+                <div class="ls-folder-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                   <button class="btn btn-icon-sm btn-outline-secondary" @onclick="() => OpenClassImportWith(f.Name)" title="@Language.Translate("AddImages")"><i class="bi bi-plus"></i></button>
                   <button class="btn btn-icon-sm btn-outline-danger" @onclick="() => DeleteFolderAsync(f.Name)" title="@Language.Translate("Delete")"><i class="bi bi-trash"></i></button>
                 </div>
@@ -210,7 +210,7 @@ else
               </select>
               <div class="ls-search">
                 <i class="bi bi-search"></i>
-                <input class="form-control form-control-sm" placeholder="@Language.Translate("SearchTasks")" value="@_search" @oninput="e => { _search = e.Value?.ToString() ?? String.Empty; _page = 1; }" @onchange="() => SyncQueryAsync()" />
+                <input id="project-task-search" data-project-id="@ProjectId" aria-label="@Language.Translate("SearchTasks")" class="form-control form-control-sm" placeholder="@Language.Translate("SearchTasks")" value="@_search" @oninput="e => { _search = e.Value?.ToString() ?? String.Empty; _page = 1; }" @onchange="() => SyncQueryAsync()" />
                 @if (!string.IsNullOrWhiteSpace(_search)) { <button type="button" class="ls-search-clear" @onclick="() => { _search = String.Empty; _page = 1; _ = SyncQueryAsync(); }"><i class="bi bi-x-lg"></i></button> }
               </div>
             </div>
@@ -335,7 +335,7 @@ else
           <div class="ls-img-grid">
             @foreach (var it in _openClass.Items)
             {
-              <div class="ls-img-cell-wrap @(_selectedTasks.Contains(it.Task) ? "is-selected" : null)" @key="it.Task"><label class="ls-img-select"><input type="checkbox" class="form-check-input m-0" checked="@_selectedTasks.Contains(it.Task)" disabled="@_deletingTasks" @onchange="e => SetTaskSelected(it.Task, e.Value is true)" aria-label="@($"{Language.Translate("SelectImage")} {it.DataUrl.Split('/').Last()}")" /></label><button type="button" class="ls-img-cell" @onclick="() => _viewer = it"><img src="@ImagePreviewUrl.ThumbFor(it.DataUrl)" onerror="snetImageFallback(this)" loading="lazy" decoding="async" alt="" /></button><button type="button" class="ls-img-del" disabled="@_deletingTasks" @onclick="() => RemoveImageAsync(_openClass.Name, it)" title="@Language.Translate("Delete")" aria-label="@Language.Translate("Delete")"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
+              <div class="ls-img-cell-wrap @(_selectedTasks.Contains(it.Task) ? "is-selected" : null)" @key="it.Task"><label class="ls-img-select"><input type="checkbox" class="form-check-input m-0" checked="@_selectedTasks.Contains(it.Task)" disabled="@_deletingTasks" @onchange="e => SetTaskSelected(it.Task, e.Value is true)" aria-label="@($"{Language.Translate("SelectImage")} {it.DataUrl.Split('/').Last()}")" /></label><button type="button" class="ls-img-cell" aria-label="@(it.DataUrl.Split('/').Last())" @onclick="() => _viewer = it"><img src="@ImagePreviewUrl.ThumbFor(it.DataUrl)" onerror="snetImageFallback(this)" loading="lazy" decoding="async" alt="" /></button><button type="button" class="ls-img-del" disabled="@_deletingTasks" @onclick="() => RemoveImageAsync(_openClass.Name, it)" title="@Language.Translate("Delete")" aria-label="@Language.Translate("Delete")"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
             }
           </div>
         </div>
@@ -377,8 +377,8 @@ else
           @if (_importIsNew)
           {
             <div class="mb-3">
-              <label class="ls-field-label"><LangText Key="ClassName" /></label>
-              <input class="form-control" value="@Uploads.Draft.ClassName" @oninput="OnClassNameInput" placeholder="car" />
+              <label class="ls-field-label" for="project-class-name"><LangText Key="ClassName" /></label>
+              <input id="project-class-name" class="form-control" value="@Uploads.Draft.ClassName" @oninput="OnClassNameInput" placeholder="car" />
             </div>
           }
           <label for="@UploadCenter.ImagesInputId" class="ls-upload-zone @(PendingFiles.Count > 0 ? "has-files" : null) @(Uploads.Busy ? "uploading" : null)">
@@ -427,7 +427,7 @@ else
   [Inject] private IJSRuntime Js { get; set; } = default!;
   [Inject] private ImagePreviewStore Previews { get; set; } = default!;
   [Inject] private UploadCenter Uploads { get; set; } = default!;
-  private Microsoft.JSInterop.IJSObjectReference? _shell;
+  private bool _rememberList;
   [Parameter] public string ProjectId { get; set; } = string.Empty;
 
   /// <summary>当前页码（来自 URL 查询参数 ?page=）：刷新/分享链接/前进后退都能回到同一页。</summary>
@@ -520,9 +520,10 @@ else
     _disposed = true;
     Uploads.Changed -= OnUploadChanged;
     Language.LanguageChanged -= OnLanguageChanged;
-    if (_shell is not null)
+    await DetachViewerAsync();
+    if (_viewerJs is not null)
     {
-      try { await _shell.DisposeAsync(); } catch (JSDisconnectedException) { }
+      try { await _viewerJs.DisposeAsync(); } catch (JSDisconnectedException) { }
     }
   }
 
@@ -537,6 +538,7 @@ else
     _labelFilterRevision++;
     _restoreLabelFilter = LabelQuery is null;
     _lastSyncedUrl = Navigation.Uri;
+    _rememberList = true;
     if (string.Equals(_loadedProjectId, ProjectId, StringComparison.Ordinal) && _project is not null) { ValidateLabelFilter(); return; }
     _labelsEditorOpen = false;
     _labelMerge = null;
@@ -556,30 +558,40 @@ else
 
   /// <summary>本页的上传意图：图片槽位（检测直接导入 / 分类走弹窗）与 ZIP 槽位（仅检测工程）。</summary>
   private Microsoft.JSInterop.IJSObjectReference? _viewerJs;
-  private bool _viewerAttached;
+  private int _viewerGeneration;
 
   /// <summary>大图弹窗渲染完成后挂上缩放/拖动交互（与验证页查看器共用 val-draw.js 的实现）。</summary>
   protected override async Task OnAfterRenderAsync(bool firstRender)
   {
     await RestoreProjectLabelFilterAsync();
-    if (_viewer is not null && !_viewerAttached)
+    if (_rememberList && _project?.Id == ProjectId && !IsClassify)
+    {
+      _rememberList = false;
+      try { await Js.InvokeVoidAsync("snetRememberProjectList", ProjectId); }
+      catch (JSDisconnectedException) { return; }
+    }
+    if (_viewer is not null && _viewerGeneration == 0)
     {
       try
       {
         _viewerJs ??= await Js.InvokeAsync<Microsoft.JSInterop.IJSObjectReference>("import", Snet.Yolo.Tasks.Services.WebAssetVersion.Versioned("./js/val-draw.js"));
-        await _viewerJs.InvokeVoidAsync("attachImageViewer", "proj-viewer", "proj-viewer-img", "proj-viewer-close");
-        _viewerAttached = true;
+        _viewerGeneration = await _viewerJs.InvokeAsync<int>("attachImageViewer", "proj-viewer", "proj-viewer-img", "proj-viewer-close");
+        if (_disposed || _viewer is null) { await DetachViewerAsync(); }
       }
       catch (Microsoft.JSInterop.JSDisconnectedException) { }
       catch (Exception error) { Toast.ShowWarning(Language.Translate("ViewerHint") + "：" + error.Message); }
     }
-    else if (_viewer is null && _viewerAttached)
-    {
-      _viewerAttached = false;
-      try { if (_viewerJs is not null) { await _viewerJs.InvokeVoidAsync("detachImageViewer", "proj-viewer"); } }
-      catch (Microsoft.JSInterop.JSDisconnectedException) { }
-      catch (Exception) { }
-    }
+    else if (_viewer is null) { await DetachViewerAsync(); }
+  }
+
+  /// <summary>只释放本次大图交互，避免旧页面退出时移除新页面的缩放与键盘监听。</summary>
+  private async Task DetachViewerAsync()
+  {
+    if (_viewerGeneration == 0 || _viewerJs is null) { return; }
+    var generation = _viewerGeneration;
+    _viewerGeneration = 0;
+    try { await _viewerJs.InvokeVoidAsync("detachImageViewer", "proj-viewer", generation); }
+    catch (JSDisconnectedException) { }
   }
 
   /// <summary>关闭大图弹窗。</summary>
@@ -677,6 +689,7 @@ else
       if (string.Equals(_lastSyncedUrl, url, StringComparison.Ordinal)) { return; }
       _lastSyncedUrl = url;
       await Js.InvokeVoidAsync("snetReplaceUrl", url);
+      if (_project is not null && !IsClassify) { await Js.InvokeVoidAsync("snetRememberProjectList", ProjectId); }
     }
     catch (Microsoft.JSInterop.JSDisconnectedException) { }
   }

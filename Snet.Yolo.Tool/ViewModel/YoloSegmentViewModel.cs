@@ -28,18 +28,20 @@ public class YoloSegmentViewModel : YoloDetectViewModel
     /// </summary>
     public override async Task V_ImageAsync(ItemsControlBody item, CancellationToken token = default)
     {
+        ResultImage = null;
         await Task.Run(async () =>
         {
             try
             {
-                using SKImage image = SKImage.FromEncodedData(item.Path);
+                var bytes = await File.ReadAllBytesAsync(item.Path, token);
+                using var image = SKImage.FromEncodedData(bytes) ?? throw new InvalidDataException(item.Path);
                 var stopwatch = System.Diagnostics.Stopwatch.StartNew();
                 OperateResult operateResult = await RunIdentityAsync(OnnxType.Segmentation, new SegmentationData
                 {
                     Confidence = Confidence,
                     Iou = Iou,
                     PixelConfidence = PixelConfidence,
-                    File = image.Encode().ToArray()
+                    File = bytes
                 }, token);
                 List<Segmentation> results = operateResult.GetSegmentationResult()?.ToSegmentation() ?? new List<Segmentation>();
                 string msg = $"\r\n{App.LanguageOperate.GetLanguageValue("验证")} : {Path.GetFileName(item.Path)}\r\n{App.LanguageOperate.GetLanguageValue("大小")} : {item.Description}\r\n{App.LanguageOperate.GetLanguageValue("用时")} : {stopwatch.ElapsedMilliseconds} ms";
@@ -51,17 +53,14 @@ public class YoloSegmentViewModel : YoloDetectViewModel
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("标签")} : {results[i].Label.Name}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("准度")} : {results[i].Confidence}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("坐标")} : {results[i].BoundingBox.ToString()}";
-                        if (Statistics)
-                        {
-                            Confidences.Add(results[i].Confidence);
-                        }
                     }
                 }
                 msg += $"\r\n-------------------------------------------------------------------";
                 using SKBitmap resultImage = image.Draw(results);   //绘制所有
-                ResultImage = await ConvertSKImageToImageSourceAsync(resultImage);
+                await PublishAsync(resultImage, results.Select(result => (double)result.Confidence), token);
                 await msgShow(msg);
             }
+            catch (Exception) when (token.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 await msgShow($"{App.LanguageOperate.GetLanguageValue("验证图片异常")}:{ex.Message}");

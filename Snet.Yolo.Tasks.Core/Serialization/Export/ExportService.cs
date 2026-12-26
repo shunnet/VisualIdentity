@@ -66,38 +66,55 @@ public static class ExportService
     /// <summary>Exports task data as TSV.</summary>
     public static ExportResult Tsv(IEnumerable<AnnotationTask> tasks, LabelingConfigModel config) => Tabular(tasks, config, "\t");
 
+    /// <summary>每个任务一行，首列保留任务编号，同一控件的多条标注按原顺序写入同一个单元格。</summary>
     private static ExportResult Tabular(IEnumerable<AnnotationTask> tasks, LabelingConfigModel config, string separator)
     {
         var columns = config.Controls.Select(control => control.Name).Where(name => !string.IsNullOrEmpty(name)).Distinct().ToList();
         var builder = new StringBuilder();
-        builder.AppendLine("# from_name" + separator + string.Join(separator, columns));
+        builder.Append("id");
+        foreach (var column in columns) { builder.Append(separator).Append(Quote(column, separator)); }
+        builder.AppendLine();
         foreach (var task in tasks)
         {
-            var cells = columns.Select(column => "[]").ToList();
+            builder.Append(task.Id?.ToString(CultureInfo.InvariantCulture));
             var annotation = task.Annotations.FirstOrDefault(a => a.WasCancelled != true);
-            if (annotation is not null)
+            var rows = annotation?.Result
+                .Where(row => row.Value is not null && !string.IsNullOrEmpty(row.FromName))
+                .ToLookup(row => row.FromName!, row => row.Value!);
+            foreach (var column in columns)
             {
-                foreach (var row in annotation.Result)
+                // 兼容单个区域的原始 JSON 对象；多个区域不能相互覆盖。
+                var values = rows?[column].ToArray();
+                var cell = values?.Length switch
                 {
-                    if (row.Value is null || string.IsNullOrEmpty(row.FromName)) { continue; }
-                    var index = columns.IndexOf(row.FromName);
-                    if (index < 0) { continue; }
-                    cells[index] = row.Value.ToJsonString(JsonOptions);
-                }
+                    null or 0 => "[]",
+                    1 => values[0].ToJsonString(JsonOptions),
+                    _ => JsonSerializer.Serialize(values, JsonOptions),
+                };
+                builder.Append(separator).Append(Quote(cell, separator));
             }
-            builder.AppendLine(cells.Select(cell => Quote(cell, separator)).Aggregate((a, b) => a + separator + b));
+            builder.AppendLine();
         }
         var ext = separator == "\t" ? "tsv" : "csv";
         return Single("export." + ext, builder.ToString());
     }
 
+    /// <summary>统一转义 CSV 和 TSV 的表头、分隔符、双引号及换行符。</summary>
     private static string Quote(string value, string separator)
     {
-        if (separator == "," && (value.Contains(",") || value.Contains("\"")))
+        if (value.Contains(separator, StringComparison.Ordinal) || value.Contains('"') || value.Contains('\r') || value.Contains('\n'))
         {
             return "\"" + value.Replace("\"", "\"\"") + "\"";
         }
         return value;
+    }
+
+    /// <summary>读取标注保存的原图尺寸，保证 COCO 和 VOC 的元数据与像素坐标使用同一尺度。</summary>
+    private static (int Width, int Height) OriginalSize(Models.Annotation annotation)
+    {
+        var row = annotation.Result.FirstOrDefault(item => item.OriginalWidth is > 0 and <= int.MaxValue
+            && item.OriginalHeight is > 0 and <= int.MaxValue);
+        return row is null ? default : ((int)row.OriginalWidth!.Value, (int)row.OriginalHeight!.Value);
     }
 
     /// <summary>Exports image annotations in COCO format.</summary>
@@ -119,6 +136,12 @@ public static class ExportService
             ((JsonArray)root["images"]!).Add(image);
             var annotation = task.Annotations.FirstOrDefault(a => a.WasCancelled != true);
             if (annotation is null) { continue; }
+            var size = OriginalSize(annotation);
+            if (size.Width > 0 && size.Height > 0)
+            {
+                image["width"] = size.Width;
+                image["height"] = size.Height;
+            }
             foreach (var row in annotation.Result)
             {
                 if (row.Value is null) { continue; }
@@ -175,10 +198,11 @@ public static class ExportService
                         new XElement("xmax", (int)Math.Round(Px(Num(row.Value!, "x") + Num(row.Value!, "width"), true, row))),
                         new XElement("ymax", (int)Math.Round(Px(Num(row.Value!, "y") + Num(row.Value!, "height"), false, row))))));
             }
+            var size = OriginalSize(annotation);
             var document = new XDocument(new XElement("annotation",
                 new XElement("folder", "images"),
                 new XElement("filename", ResolveFileName(DataString(task.Data, imageField))),
-                new XElement("size", new XElement("width", 0), new XElement("height", 0), new XElement("depth", 3)),
+                new XElement("size", new XElement("width", size.Width), new XElement("height", size.Height), new XElement("depth", 3)),
                 objects));
             files.Add(new ExportFile("Annotations/" + id + ".xml", Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting))));
         }
@@ -241,6 +265,7 @@ public static class ExportService
     private static ExportResult BuildYoloWithImages(IEnumerable<AnnotationTask> tasks, LabelingConfigModel config, Func<string, string, ExportFile?> createImage)
     {
         var taskList = tasks.ToList();
+        var imageField = ImageFieldName(config);
         if (YoloTaskRegistry.FromConfig(config) == YoloTaskType.Classify)
         {
             var categories = config.Controls.Where(control => control.Kind is ControlTagKind.Choices or ControlTagKind.Labels)
@@ -257,7 +282,7 @@ public static class ExportService
                     .Where(row => row.Value is not null).SelectMany(row => ValueAccess.GetStringList(row.Value!, row.Type)).Distinct(StringComparer.Ordinal).ToArray() ?? [];
                 if (labels.Length > 1) { throw new InvalidDataException("YOLO 分类数据集每张图片只能有一个类别。"); }
                 var label = labels.FirstOrDefault() ?? task.Data?["class"]?.ToString();
-                var imageRef = DataString(task.Data, "image");
+                var imageRef = DataString(task.Data, imageField);
                 if (string.IsNullOrWhiteSpace(label)) { continue; }
                 if (!directories.TryGetValue(label, out var directory)) { throw new InvalidDataException("分类标注引用了不存在的类别：" + label); }
                 classified.Add(createImage($"train/{directory}/{i + 1}{Path.GetExtension(ResolveFileName(imageRef))}", imageRef)
@@ -269,11 +294,11 @@ public static class ExportService
         var paths = files.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < taskList.Count; index++)
         {
-            var imageRef = DataString(taskList[index].Data, "image");
-            if (string.IsNullOrWhiteSpace(imageRef)) { continue; }
+            var imageRef = DataString(taskList[index].Data, imageField);
+            if (string.IsNullOrWhiteSpace(imageRef)) { throw new InvalidDataException($"任务 {index + 1} 缺少原图字段 {imageField}。"); }
             var extension = Path.GetExtension(ResolveFileName(imageRef));
-            var image = createImage($"images/{index + 1}{extension}", imageRef);
-            if (image is null) { continue; }
+            var image = createImage($"images/{index + 1}{extension}", imageRef)
+                ?? throw new FileNotFoundException($"任务 {index + 1} 的原图不存在。", imageRef);
             var labelPath = $"labels/{index + 1}.txt";
             if (paths.Add(labelPath))
             {
@@ -335,48 +360,48 @@ public static class ExportService
         return Single("asr_manifest.jsonl", builder.ToString());
     }
 
-    /// <summary>Brush→PNG 掩码导出：按标签合并笔刷掩码，输出每标签一张 PNG。</summary>
+    /// <summary>对每张图片分别合并同标签笔刷，单图沿用原路径，多图按任务序号分目录。</summary>
     public static ExportResult BrushPng(IEnumerable<AnnotationTask> tasks, LabelingConfigModel config)
     {
-        var perLabel = new Dictionary<string, byte[]>();
-        var dims = new Dictionary<string, (int W, int H)>();
-        foreach (var task in tasks)
-        {
-            var annotation = task.Annotations.FirstOrDefault(a => a.WasCancelled != true);
-            if (annotation is null) { continue; }
-            foreach (var row in annotation.Result.Where(row => row.Type == RegionType.BrushLabels && row.Value is not null))
-            {
-                var label = ValueLabels(row.Value!, row.Type).FirstOrDefault() ?? "mask";
-                var width = (int)(row.OriginalWidth ?? 100);
-                var height = (int)(row.OriginalHeight ?? 100);
-                var rle = row.Value!["rle"]?.AsArray()?.Select(item => (byte)(item?.GetValue<int>() ?? 0)).ToArray() ?? Array.Empty<byte>();
-                var mask = Snet.Yolo.Tasks.Core.Editing.RleCodec.Decode(rle, width * height);
-                if (perLabel.TryGetValue(label, out var existing))
-                {
-                    for (var i = 0; i < mask.Length; i++) { existing[i] = (byte)Math.Max(existing[i], mask[i]); }
-                }
-                else
-                {
-                    perLabel[label] = mask;
-                    dims[label] = (width, height);
-                }
-            }
-        }
-
+        var images = tasks.ToList();
         var files = new List<ExportFile>();
-        foreach (var pair in perLabel)
+        for (var index = 0; index < images.Count; index++)
         {
-            var (w, h) = dims[pair.Key];
-            var png = Snet.Yolo.Tasks.Core.Editing.PngEncoder.EncodeMask(pair.Value, w, h);
-            files.Add(new ExportFile("masks/" + SanitizeName(pair.Key) + ".png", png));
+            var annotation = images[index].Annotations.FirstOrDefault(a => a.WasCancelled != true);
+            if (annotation is null) { continue; }
+            var directory = images.Count == 1 ? "masks/" : $"masks/{index + 1}/";
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groups = annotation.Result.Where(row => row.Type == RegionType.BrushLabels && row.Value is not null)
+                .GroupBy(row => ProjectLabelStatistics.ReadLabels(row).Names.FirstOrDefault() ?? "mask", StringComparer.Ordinal);
+            foreach (var group in groups)
+            {
+                var name = SanitizeName(group.Key);
+                if (!names.Add(name)) { throw new InvalidDataException($"任务 {index + 1} 的笔刷标签映射到相同文件名：{name}。"); }
+                var width = checked((int)(group.First().OriginalWidth ?? 100));
+                var height = checked((int)(group.First().OriginalHeight ?? 100));
+                if (width <= 0 || height <= 0 || height * (1L + 4L * width) > Array.MaxLength)
+                { throw new InvalidDataException($"任务 {index + 1} 的掩码尺寸无效或超出 PNG 编码范围。"); }
+                byte[]? merged = null;
+                foreach (var row in group)
+                {
+                    if (width != (row.OriginalWidth ?? 100) || height != (row.OriginalHeight ?? 100))
+                    { throw new InvalidDataException($"任务 {index + 1} 同一标签的笔刷掩码尺寸不一致。"); }
+                    var rle = row.Value!["rle"]?.AsArray().Select(item => checked((byte)(item?.GetValue<int>() ?? 0))).ToArray() ?? [];
+                    var mask = RleCodec.Decode(rle, checked(width * height));
+                    if (merged is null) { merged = mask; continue; }
+                    for (var i = 0; i < mask.Length; i++) { merged[i] = Math.Max(merged[i], mask[i]); }
+                }
+                files.Add(new ExportFile(directory + name + ".png", PngEncoder.EncodeMask(merged, width, height)));
+            }
         }
         return Multi("brush_masks.zip", files);
     }
 
+    /// <summary>ZIP 路径在各系统均不得将标签中的分隔符当作子目录。</summary>
     private static string SanitizeName(string name)
     {
         foreach (var c in Path.GetInvalidFileNameChars()) { name = name.Replace(c, '_'); }
-        return name;
+        return name.Replace('\\', '_');
     }
 
     private static ExportResult Single(string fileName, string text)
@@ -571,7 +596,7 @@ public static class ExportService
     public static string ResolveFileName(string urlOrPath)
     {
         if (string.IsNullOrEmpty(urlOrPath)) { return "image.jpg"; }
-        var name = urlOrPath.Split('/').Last().Split('?')[0].Split('#')[0];
+        var name = urlOrPath.Split('?', '#')[0].Replace('\\', '/').Split('/').Last();
         return string.IsNullOrEmpty(name) ? "image.jpg" : name;
     }
 

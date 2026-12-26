@@ -48,7 +48,7 @@ public sealed class ValidationService
         _logger = logger;
     }
 
-    /// <summary>查询全部模型（清理文件已不存在的失效行）。</summary>
+    /// <summary>查询当前可用的模型，暂时不可访问的文件保留登记。</summary>
     public async Task<IReadOnlyList<OnnxData>> GetModelsAsync()
         => await _manage.ListAvailableByOwnerAsync(await _currentUser.GetRequiredUserNameAsync());
 

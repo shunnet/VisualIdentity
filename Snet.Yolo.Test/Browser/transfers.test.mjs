@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -7,6 +7,10 @@ import { chromium } from 'playwright';
 const script = await readFile(new URL('../../Snet.Yolo.Tasks.Shared/wwwroot/js/transfers.js', import.meta.url));
 const bytes = Buffer.alloc(13 * 1024 * 1024 + 37, 71);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// 复用浏览器进程，各测试独享存储上下文和本地协议服务，避免多次冷启动占用测试超时。
+let sharedBrowser;
+after(async () => { await sharedBrowser?.close(); });
 
 // 只模拟传输协议边界；客户端脚本、IndexedDB、File、刷新、导航和浏览器下载均实际运行。
 async function fixture({ declaredSize = bytes.length } = {}) {
@@ -70,13 +74,13 @@ async function fixture({ declaredSize = bytes.length } = {}) {
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ headless: true });
+  const browser = sharedBrowser ??= await chromium.launch({ headless: true });
   const context = await browser.newContext({ acceptDownloads: true });
   const page = await context.newPage();
   const origin = 'http://127.0.0.1:' + server.address().port;
   return { job, writes, received, downloads, page, context, origin, completions: () => completions,
     async open(path = '/') { await page.goto(origin + path); await page.waitForSelector('body[data-ready="true"]'); },
-    async close() { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
+    async close() { await context.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
 }
 
 async function waitFor(check) {
@@ -284,5 +288,24 @@ test('cancel interrupts source preparation before the first network chunk', { ti
     await waitFor(() => f.job.state === 'cancelled');
     await f.page.locator('#snet-transfer-center').getByRole('button').waitFor({ state: 'detached' });
     assert.equal(f.writes.length, 0);
+  } finally { await f.close(); }
+});
+
+test('retrying a failed artifact creates a fresh transfer and reload does not replay it', { timeout: 30000 }, async () => {
+  const f = await fixture();
+  try {
+    await f.open();
+    await f.page.getByRole('link', { name: '下载' }).click();
+    await waitFor(() => f.downloads.size === 1);
+    const first = [...f.downloads.values()][0];
+    first.state = 'failed';
+    first.error = '下载缓存不完整';
+    const download = f.page.waitForEvent('download');
+    await f.page.getByRole('button', { name: '重新下载' }).click();
+    assert.equal((await download).suggestedFilename(), 'fixture.zip');
+    assert.equal(f.downloads.size, 2);
+    await f.page.locator('.ls-transfer-item').waitFor({ state: 'detached' });
+    await f.open();
+    assert.equal(await f.page.locator('.ls-transfer-item').count(), 0);
   } finally { await f.close(); }
 });

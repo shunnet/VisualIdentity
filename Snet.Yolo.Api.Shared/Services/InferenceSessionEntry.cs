@@ -13,6 +13,10 @@ internal sealed class InferenceSessionEntry(string key, Lazy<IdentityOperate> va
     public Lazy<IdentityOperate> Value { get; } = value;
     /// <summary>正在使用此条目的请求数量。</summary>
     public int Users { get; set; }
+    /// <summary>最后一份活动租约的归还时间戳。</summary>
+    public long IdleSince { get; set; }
+    /// <summary>每个缓存条目只在第一次空闲时建立一次性定时器，退役后释放。</summary>
+    public ITimer? Timer { get; set; }
     /// <summary>是否已经从缓存退役。</summary>
     public bool Retired { get; set; }
     /// <summary>是否已经取得一次性的释放权。</summary>

@@ -35,7 +35,7 @@ public class YoloDetectViewModel : BindNotify, IDisposable
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         token.ThrowIfCancellationRequested();
         using var lease = App.Runtime.Acquire(OnnxModel, onnxType);
-        return await (data switch
+        var result = await (data switch
         {
             ClassificationData input => lease.Operate.RunAsync(input, token),
             ObbDetectionData input => lease.Operate.RunAsync(input, token),
@@ -44,6 +44,9 @@ public class YoloDetectViewModel : BindNotify, IDisposable
             SegmentationData input => lease.Operate.RunAsync(input, token),
             _ => throw new ArgumentException("不支持的 YOLO 识别参数类型。", nameof(data)),
         }).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (!result.Status) { throw new InvalidOperationException(result.Message); }
+        return result;
     }
 
     public Visibility ImagesVisibility
@@ -105,33 +108,57 @@ public class YoloDetectViewModel : BindNotify, IDisposable
 
 
     private readonly object _tokenLock = new();
-    CancellationTokenSource? tokenSource;
+    private CancellationTokenSource? tokenSource;
 
-    /// <summary>
-    /// 停止验证
-    /// </summary>
-    public IAsyncRelayCommand V_Image_Stop => p_V_Image_Stop ??= new AsyncRelayCommand(V_Image_StopAsync);
-    IAsyncRelayCommand? p_V_Image_Stop;
-    private async Task V_Image_StopAsync()
+    /// <summary>每个页签同一时间只允许加载目录或运行一项验证，防止命令交叉更新同一结果。</summary>
+    public bool CanStart => tokenSource is null && Volatile.Read(ref _disposed) == 0;
+
+    /// <summary>切换命令可用状态，停止请求发出后仍等待当前任务退出。</summary>
+    private void UpdateCommands()
     {
-        CancellationTokenSource? ts;
+        OnPropertyChanged(nameof(CanStart));
+        p_VA_Image?.NotifyCanExecuteChanged();
+        p_VS_Image?.NotifyCanExecuteChanged();
+        p_XV_Image?.NotifyCanExecuteChanged();
+        p_SV_Image?.NotifyCanExecuteChanged();
+        p_V_Image_Stop?.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>任务拥有并最终释放令牌源，停止命令及窗口关闭只负责请求取消。</summary>
+    private async Task RunExclusiveAsync(Func<CancellationToken, Task> execute)
+    {
+        using var source = new CancellationTokenSource();
         lock (_tokenLock)
         {
-            ts = tokenSource;
+            if (!CanStart) { return; }
+            tokenSource = source;
         }
-        if (ts != null)
+        try
         {
-            ts.Cancel();
-            ts.Dispose();
-            lock (_tokenLock)
-            {
-                tokenSource = null;
-            }
-            await msgShow(App.LanguageOperate.GetLanguageValue("验证已停止") ?? string.Empty);
+            UpdateCommands();
+            await execute(source.Token);
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+        finally
+        {
+            lock (_tokenLock) { tokenSource = null; }
+            UpdateCommands();
         }
     }
 
-
+    /// <summary>停止目录扫描或当前验证。重复点击不会重复取消。</summary>
+    public IAsyncRelayCommand V_Image_Stop => p_V_Image_Stop ??= new AsyncRelayCommand(V_Image_StopAsync,
+        () => tokenSource is { IsCancellationRequested: false });
+    private IAsyncRelayCommand? p_V_Image_Stop;
+    private async Task V_Image_StopAsync()
+    {
+        lock (_tokenLock)
+        {
+            if (tokenSource is not { IsCancellationRequested: false }) { return; }
+            tokenSource.Cancel();
+        }
+        await msgShow(App.LanguageOperate.GetLanguageValue("验证已停止") ?? string.Empty);
+    }
 
     /// <summary>
     /// 模型路径选择命令
@@ -156,70 +183,62 @@ public class YoloDetectViewModel : BindNotify, IDisposable
     private async Task SourcePathSelectAsync()
     {
         string path = Win32Handler.Select(App.LanguageOperate.GetLanguageValue("请选择需要验证图片的文件夹") ?? string.Empty, true);
-        if (!path.IsNullOrWhiteSpace())
+        if (!string.IsNullOrWhiteSpace(path)) { await LoadSourceAsync(path); }
+    }
+
+    /// <summary>切换目录时清除上一批结果。后台按文件读取头信息，不为每张大图解码完整像素。</summary>
+    internal Task LoadSourceAsync(string path) => RunExclusiveAsync(async token =>
+    {
+        var dispatcher = Application.Current.Dispatcher;
+        SourcePath = path;
+        ResultImage = null;
+        ImagesVisibility = Visibility.Collapsed;
+        ItemsControlSource.Clear();
+        try
         {
             await Task.Run(async () =>
             {
-                SourcePath = path;
-                if (Application.Current == null)
-                    return;
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp" };
+                foreach (var file in Directory.EnumerateFiles(path, "*", options))
                 {
-                    ItemsControlSource.Clear();
-                });
-                //检索图片
-                string[] extensions = new[] { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp" };
-                var imageFiles = Directory.EnumerateFiles(path, "*.*", SearchOption.AllDirectories).Where(file => extensions.Contains(Path.GetExtension(file).ToLower())).ToList();
-                foreach (var file in imageFiles)
-                {
+                    token.ThrowIfCancellationRequested();
+                    if (!extensions.Contains(Path.GetExtension(file))) { continue; }
                     try
                     {
-                        FileInfo info = new FileInfo(file);
-                        long sizeInBytes = info.Length;
-
-                        var bitmap = new BitmapImage();
-                        bitmap.BeginInit();
-                        bitmap.CacheOption = BitmapCacheOption.OnLoad; // 避免文件占用锁
-                        bitmap.UriSource = new Uri(file, UriKind.Absolute);
-                        bitmap.EndInit();
-                        bitmap.Freeze(); // 多线程场景推荐冻结
-
-                        int width = bitmap.PixelWidth;
-                        int height = bitmap.PixelHeight;
-                        string size = sizeInBytes.GetFileSize();
-
-                        if (Application.Current == null)
-                            return;
-                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        using var stream = File.OpenRead(file);
+                        using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException(Path.GetFileName(file));
+                        var item = new ItemsControlBody
                         {
-                            //添加到集合
-                            ItemsControlSource.Add(new ItemsControlBody()
-                            {
-                                Name = Path.GetFileNameWithoutExtension(file),
-                                Description = $"{width} x {height} ({size})",
-                                Path = file,
-                                IsSelected = false
-                            });
+                            Name = Path.GetFileNameWithoutExtension(file),
+                            Description = $"{codec.Info.Width} x {codec.Info.Height} ({stream.Length.GetFileSize()})",
+                            Path = file
+                        };
+                        await dispatcher.InvokeAsync(() =>
+                        {
+                            if (token.IsCancellationRequested) { return; }
+                            ItemsControlSource.Add(item);
+                            ImagesVisibility = Visibility.Visible;
                         });
-                        ImagesVisibility = Visibility.Visible;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        await msgShow($"{App.LanguageOperate.GetLanguageValue("读取失败")}: {path}，{ex.Message}");
+                        await msgShow($"{App.LanguageOperate.GetLanguageValue("读取失败")}: {file}，{ex.Message}");
                     }
                 }
-                if (ItemsControlSource.Count > 0)
-                {
-                    await msgShow($"{App.LanguageOperate.GetLanguageValue("已加载")}{ItemsControlSource.Count}{App.LanguageOperate.GetLanguageValue("张原图")}");
-                }
-                else
-                {
-                    await msgShow(App.LanguageOperate.GetLanguageValue("未检索到图片") ?? string.Empty);
-                }
-
-            });
+            }, token);
+            token.ThrowIfCancellationRequested();
+            await msgShow(ItemsControlSource.Count > 0
+                ? $"{App.LanguageOperate.GetLanguageValue("已加载")}{ItemsControlSource.Count}{App.LanguageOperate.GetLanguageValue("张原图")}"
+                : App.LanguageOperate.GetLanguageValue("未检索到图片") ?? string.Empty);
         }
-    }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await msgShow($"{App.LanguageOperate.GetLanguageValue("读取失败")}: {path}，{ex.Message}");
+        }
+    });
+
     /// <summary>
     /// 消息
     /// </summary>
@@ -247,8 +266,7 @@ public class YoloDetectViewModel : BindNotify, IDisposable
     /// </summary>
     public Task MessageTextChangedAsync(TextChangedEventArgs? e)
     {
-        if (e?.Source is null) { return Task.CompletedTask; }
-        TextBox textBox = e.Source.GetSource<TextBox>();
+        if (e?.Source is not TextBox textBox) { return Task.CompletedTask; }
         textBox.SelectionStart = textBox.Text.Length;
         textBox.SelectionLength = 0;
         textBox.ScrollToEnd();
@@ -296,147 +314,90 @@ public class YoloDetectViewModel : BindNotify, IDisposable
     /// <summary>
     /// 验证所有图片
     /// </summary>
-    public IAsyncRelayCommand VA_Image => p_VA_Image ??= new AsyncRelayCommand(VA_ImageAsync);
+    public IAsyncRelayCommand VA_Image => p_VA_Image ??= new AsyncRelayCommand(VA_ImageAsync, () => CanStart);
     private IAsyncRelayCommand? p_VA_Image;
-    public async Task VA_ImageAsync()
+    /// <summary>使用稳定快照线性遍历图片。停止后不再更新剩余图片的选中状态。</summary>
+    public Task VA_ImageAsync() => RunExclusiveAsync(async token =>
     {
-        CancellationTokenSource ts;
-        lock (_tokenLock)
+        var items = ItemsControlSource.ToArray();
+        foreach (var item in items) { item.IsSelected = false; }
+        ItemsControlBody? previous = null;
+        foreach (var item in items)
         {
-            if (tokenSource == null)
-            {
-                tokenSource = new CancellationTokenSource();
-            }
-            ts = tokenSource;
+            token.ThrowIfCancellationRequested();
+            if (previous is not null) { previous.IsSelected = false; }
+            item.IsSelected = true;
+            previous = item;
+            await V_ImageAsync(item, token);
         }
-        foreach (var item in ItemsControlSource) { item.IsSelected = false; }
-        foreach (var item in ItemsControlSource)
-        {
-            if (!ts.IsCancellationRequested)
-            {
-                int index = ItemsControlSource.IndexOf(item);
-                if (index > 0)
-                {
-                    ItemsControlSource[index - 1].IsSelected = false;
-                }
-                item.IsSelected = true;
-                await V_ImageAsync(item, ts.Token);
-            }
-        }
-    }
-    /// <summary>
-    /// 验证选中图片
-    /// </summary>
-    public IAsyncRelayCommand VS_Image => p_VS_Image ??= new AsyncRelayCommand(VS_ImageAsync);
+    });
+
+    /// <summary>验证点击命令时已勾选的图片。</summary>
+    public IAsyncRelayCommand VS_Image => p_VS_Image ??= new AsyncRelayCommand(VS_ImageAsync, () => CanStart);
     private IAsyncRelayCommand? p_VS_Image;
-    public async Task VS_ImageAsync()
+    public Task VS_ImageAsync() => RunExclusiveAsync(async token =>
     {
-        CancellationTokenSource ts;
-        lock (_tokenLock)
+        foreach (var item in ItemsControlSource.Where(item => item.IsSelected).ToArray())
         {
-            if (tokenSource == null)
-            {
-                tokenSource = new CancellationTokenSource();
-            }
-            ts = tokenSource;
+            token.ThrowIfCancellationRequested();
+            await V_ImageAsync(item, token);
         }
-        foreach (var item in ItemsControlSource)
-        {
-            if (!ts.IsCancellationRequested)
-            {
-                if (item.IsSelected)
-                {
-                    await V_ImageAsync(item, ts.Token);
-                }
-            }
-        }
-    }
+    });
 
-    /// <summary>
-    /// 向下验证
-    /// </summary>
-    public IAsyncRelayCommand XV_Image => p_XV_Image ??= new AsyncRelayCommand(XV_ImageAsync);
+    /// <summary>验证下一张，到末尾后回到第一张。</summary>
+    public IAsyncRelayCommand XV_Image => p_XV_Image ??= new AsyncRelayCommand(XV_ImageAsync, () => CanStart);
     private IAsyncRelayCommand? p_XV_Image;
-    public async Task XV_ImageAsync()
-    {
-        if (ItemsControlSource.Count == 0) { return; }
-        CancellationTokenSource ts;
-        lock (_tokenLock)
-        {
-            if (tokenSource == null)
-            {
-                tokenSource = new CancellationTokenSource();
-            }
-            ts = tokenSource;
-        }
-        ItemsControlBody? item = ItemsControlSource.Where(c => c.IsSelected).FirstOrDefault();
-        int index = 0;
-        if (item != null)
-        {
-            index = ItemsControlSource.IndexOf(item);
-            index += 1;
-            foreach (var itens in ItemsControlSource) { itens.IsSelected = false; }
-        }
-        if (index >= ItemsControlSource.Count)
-        {
-            index = 0;
-        }
-        ItemsControlSource[index].IsSelected = true;
-        await V_ImageAsync(ItemsControlSource[index], ts.Token);
-    }
+    public Task XV_ImageAsync() => RunExclusiveAsync(token => MoveAsync(1, token));
 
-    /// <summary>
-    /// 向上验证
-    /// </summary>
-    public IAsyncRelayCommand SV_Image => p_SV_Image ??= new AsyncRelayCommand(SV_ImageAsync);
+    /// <summary>验证上一张，第一张之前为最后一张。</summary>
+    public IAsyncRelayCommand SV_Image => p_SV_Image ??= new AsyncRelayCommand(SV_ImageAsync, () => CanStart);
     private IAsyncRelayCommand? p_SV_Image;
-    public async Task SV_ImageAsync()
+    public Task SV_ImageAsync() => RunExclusiveAsync(token => MoveAsync(-1, token));
+
+    /// <summary>无选中项时从第一张开始，否则按方向循环定位。</summary>
+    private async Task MoveAsync(int offset, CancellationToken token)
     {
-        if (ItemsControlSource.Count == 0) { return; }
-        CancellationTokenSource ts;
-        lock (_tokenLock)
-        {
-            if (tokenSource == null)
-            {
-                tokenSource = new CancellationTokenSource();
-            }
-            ts = tokenSource;
-        }
-        ItemsControlBody? item = ItemsControlSource.Where(c => c.IsSelected).FirstOrDefault();
-        int index = 0;
-        if (item != null)
-        {
-            index = ItemsControlSource.IndexOf(item);
-            index -= 1;
-            foreach (var itens in ItemsControlSource) { itens.IsSelected = false; }
-        }
-        if (index < 0)
-        {
-            index = ItemsControlSource.Count - 1;
-        }
-        ItemsControlSource[index].IsSelected = true;
-        await V_ImageAsync(ItemsControlSource[index], ts.Token);
+        var count = ItemsControlSource.Count;
+        if (count == 0) { return; }
+        var selected = ItemsControlSource.FirstOrDefault(item => item.IsSelected);
+        var index = selected is null ? 0 : (ItemsControlSource.IndexOf(selected) + offset + count) % count;
+        foreach (var item in ItemsControlSource) { item.IsSelected = false; }
+        var current = ItemsControlSource[index];
+        current.IsSelected = true;
+        await V_ImageAsync(current, token);
     }
 
-
-
+    /// <summary>仅在有效任务完成时，在界面线程一起发布图片与统计数据。</summary>
+    protected async Task PublishAsync(SKBitmap image, IEnumerable<double> scores, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var bitmap = await ConvertSKImageToImageSourceAsync(image);
+        await Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            ResultImage = bitmap;
+            if (Statistics) { Confidences.AddRange(scores); }
+        });
+    }
 
     /// <summary>
     /// 验证图片
     /// </summary>
     public virtual async Task V_ImageAsync(ItemsControlBody item, CancellationToken token = default)
     {
+        ResultImage = null;
         await Task.Run(async () =>
         {
             try
             {
-                using SKImage image = SKImage.FromEncodedData(item.Path);
+                var bytes = await File.ReadAllBytesAsync(item.Path, token);
+                using var image = SKImage.FromEncodedData(bytes) ?? throw new InvalidDataException(item.Path);
                 var stopwatch = System.Diagnostics.Stopwatch.StartNew();
                 OperateResult operateResult = await RunIdentityAsync(OnnxType.ObjectDetection, new ObjectDetectionData
                 {
                     Confidence = Confidence,
                     Iou = Iou,
-                    File = image.Encode().ToArray()
+                    File = bytes
                 }, token);
                 List<ObjectDetection> results = operateResult.GetObjectDetectionResult()?.ToObjectDetection() ?? new List<ObjectDetection>();
                 string msg = $"\r\n{App.LanguageOperate.GetLanguageValue("验证")} : {Path.GetFileName(item.Path)}\r\n{App.LanguageOperate.GetLanguageValue("大小")} : {item.Description}\r\n{App.LanguageOperate.GetLanguageValue("用时")} : {stopwatch.ElapsedMilliseconds} ms";
@@ -448,17 +409,14 @@ public class YoloDetectViewModel : BindNotify, IDisposable
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("标签")} : {results[i].Label.Name}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("准度")} : {results[i].Confidence}";
                         msg += $"\r\n<{i + 1}> {App.LanguageOperate.GetLanguageValue("坐标")} : {results[i].BoundingBox.ToString()}";
-                        if (Statistics)
-                        {
-                            Confidences.Add(results[i].Confidence);
-                        }
                     }
                 }
                 msg += $"\r\n-------------------------------------------------------------------";
                 using SKBitmap resultImage = image.Draw(results);
-                ResultImage = await ConvertSKImageToImageSourceAsync(resultImage);
+                await PublishAsync(resultImage, results.Select(result => (double)result.Confidence), token);
                 await msgShow(msg);
             }
+            catch (Exception) when (token.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 await msgShow($"{App.LanguageOperate.GetLanguageValue("验证图片异常")}:{ex.Message}");
@@ -585,8 +543,6 @@ public class YoloDetectViewModel : BindNotify, IDisposable
         lock (_tokenLock)
         {
             tokenSource?.Cancel();
-            tokenSource?.Dispose();
-            tokenSource = null;
         }
     }
 

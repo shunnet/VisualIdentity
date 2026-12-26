@@ -442,7 +442,8 @@ export function attachImageViewer(stageId, canvasId, closeButtonId) {
   stage.addEventListener("pointerup", onPointerUp);
   stage.addEventListener("pointercancel", onPointerUp);
   stage.addEventListener("dblclick", onDoubleClick);
-  stage.addEventListener("dragstart", (event) => event.preventDefault());
+  const onDragStart = event => event.preventDefault();
+  stage.addEventListener("dragstart", onDragStart);
   document.addEventListener("keydown", onKeyDown);
 
   let disposed = false;
@@ -455,6 +456,7 @@ export function attachImageViewer(stageId, canvasId, closeButtonId) {
     stage.removeEventListener("pointerup", onPointerUp);
     stage.removeEventListener("pointercancel", onPointerUp);
     stage.removeEventListener("dblclick", onDoubleClick);
+    stage.removeEventListener("dragstart", onDragStart);
     document.removeEventListener("keydown", onKeyDown);
     // 只在仍是当前这一代时移除登记（否则会把后来新装的查看器从表里删掉）
     if (imageViewers.get(stageId)?.dispose === dispose) { imageViewers.delete(stageId); }

@@ -42,6 +42,36 @@ public sealed class ProjectBatchDeleteTests
         }
     }
 
+    /// <summary>两个电路同时提交同名工程只允许一个成功，另一种工程类型仍可使用该名称。</summary>
+    [Fact]
+    public async Task ConcurrentCreate_DeduplicatesByOwnerAndKind()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var owner = "new-" + Guid.NewGuid().ToString("N");
+        await using var projects = new ProjectOperate(owner + "-projects");
+        await using var tasks = new ProjectTaskOperate(owner + "-tasks");
+        WorkspaceService Workspace() => new(projects, tasks, null!, new CurrentUserContext(new TestUser(owner)), NullLogger<WorkspaceService>.Instance);
+        try
+        {
+            var results = await Task.WhenAll(
+                Workspace().TryCreateProjectAsync(new() { Name = "  Sample " }, ct),
+                Workspace().TryCreateProjectAsync(new() { Name = "sample" }, ct));
+            Assert.Single(results, created => created);
+            Assert.True(await Workspace().TryCreateProjectAsync(new() { Name = "Sample", Kind = ProjectKind.Anomalib }, ct));
+            Assert.Single(await Workspace().ListProjectsAsync(ProjectKind.Yolo, ct));
+            Assert.Single(await Workspace().ListProjectsAsync(ProjectKind.Anomalib, ct));
+        }
+        finally
+        {
+            // 只清理本用例独占用户下的记录，失败时也不留下测试工程。
+            var query = await projects.QueryByOwnerAsync(owner, CancellationToken.None);
+            if (query.GetDetails(out List<ProjectData>? rows) && rows is not null)
+            {
+                foreach (var row in rows) { await projects.DeleteAggregateAsync(row.id, owner, row.projectId, CancellationToken.None); }
+            }
+        }
+    }
+
     [Theory]
     [InlineData(ProjectKind.Yolo)]
     [InlineData(ProjectKind.Anomalib)]

@@ -182,6 +182,31 @@ namespace Snet.Yolo.Server
             return await operate.QueryAsync<ProjectData>(c => c.owner == owner && c.kind == kind, token);
         }
 
+        /// <summary>仅读取用户名下的工程标识与名称。无记录时返回空字典，数据库故障则终止写入前的校验。</summary>
+        /// <param name="owner">工程所属用户名。</param>
+        /// <param name="kind">指定类型，或传空读取所有类型。</param>
+        /// <param name="token">取消令牌。</param>
+        public async Task<IReadOnlyDictionary<string, string>> ReadProjectNamesAsync(string owner, ProjectKind? kind, CancellationToken token = default)
+        {
+            var init = await InitAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!init.Status) { throw new InvalidOperationException(init.Message); }
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(DbPath, PublicHandler.DefaultDBName)}");
+            await connection.OpenAsync(token);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT [projectId], [name] FROM [project] WHERE [owner] = @owner";
+            AddParameter(command, "@owner", owner);
+            if (kind.HasValue)
+            {
+                command.CommandText += " AND [kind] = @kind";
+                AddParameter(command, "@kind", (int)kind.Value);
+            }
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token)) { names.Add(reader.GetString(0), reader.GetString(1)); }
+            return names;
+        }
+
         /// <summary>为旧工程表增加类型字段，并把历史数据稳定回填为 YOLO。</summary>
         /// <param name="token">取消令牌。</param>
         private async Task EnsureProjectKindColumnAsync(CancellationToken token)

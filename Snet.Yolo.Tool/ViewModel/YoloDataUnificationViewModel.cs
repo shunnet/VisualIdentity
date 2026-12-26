@@ -11,7 +11,7 @@ using Snet.Yolo.Tool.Data;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
-using System.Text;
+using Snet.Yolo.Tool.Services;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -55,7 +55,8 @@ public class YoloDataUnificationViewModel : BindNotify
     private IAsyncRelayCommand? selectSavePath;
     private async Task SelectSavePathAsync()
     {
-        SavePath = Win32Handler.Select("请选择文件夹".GetLanguageValue() ?? string.Empty, true);
+        var path = Win32Handler.Select("请选择文件夹".GetLanguageValue() ?? string.Empty, true);
+        if (!string.IsNullOrWhiteSpace(path)) { SavePath = path; }
     }
 
 
@@ -117,8 +118,8 @@ public class YoloDataUnificationViewModel : BindNotify
         param.SetBasics(names);
         if ((await DialogHost.Show(param, "DialogHost"))?.ToBool() == true)
         {
-            NamesModel model = param.GetBasics().GetSource<NamesModel>();
-            if (!model.IsNull())
+            var model = param.GetBasics().GetSource<NamesModel>();
+            if (model is not null && !model.IsNull())
             {
                 DataGridItemsSource.Add(model);
             }
@@ -136,8 +137,8 @@ public class YoloDataUnificationViewModel : BindNotify
         param.SetBasics(names);
         if ((await DialogHost.Show(param, "DialogHost"))?.ToBool() == true)
         {
-            NamesModel model = param.GetBasics().GetSource<NamesModel>();
-            if (!model.IsNull())
+            var model = param.GetBasics().GetSource<NamesModel>();
+            if (model is not null && !model.IsNull())
             {
                 DataGridSelectedItem.Name = model.Name;
                 DataGridSelectedItem.Describe = model.Describe;
@@ -172,57 +173,24 @@ public class YoloDataUnificationViewModel : BindNotify
             return;
         }
 
-        if (DataGridItemsSource.Count > 0)
+        if (DataGridItemsSource.Count == 0) { return; }
+
+        // 只在 UI 线程读取一次可编辑状态，后台按本次快照复制和转换，避免长时间阻塞窗口。
+        var output = SavePath;
+        var images = ImageFolderName;
+        var labels = LabelFolderName;
+        var sources = DataGridItemsSource.Select(item => (item.Name, item.Path)).ToArray();
+        try
         {
-            var failed = false;
-            foreach (var item in DataGridItemsSource)
-            {
-                try
-                {
-                    if (item.Path.IsNullOrWhiteSpace())
-                    {
-                        await MessageBox.Show(item.Index + ("，图片路径为空".GetLanguageValue(App.LanguageOperate) ?? "，图片路径为空"), "提示".GetLanguageValue(App.LanguageOperate) ?? "提示", Windows.Controls.@enum.MessageBoxButton.OK, Windows.Controls.@enum.MessageBoxImage.Error);
-                        return;
-                    }
-                    //开始处理
-                    List<string> labels = CollectFiles(item.Path, LabelFolderName, ["txt"]);
-                    List<string> images = CollectFiles(item.Path, ImageFolderName, ["jpg", "jpeg", "png", "bmp", "tif", "tiff"]);
-
-                    //把数据移动到指定文件夹
-                    string saveLabel = Path.Combine(SavePath, LabelFolderName);
-                    string saveImage = Path.Combine(SavePath, ImageFolderName);
-                    Directory.CreateDirectory(saveLabel);
-                    Directory.CreateDirectory(saveImage);
-
-                    // 复制 labels
-                    foreach (var label in labels)
-                    {
-                        string destLabel = Path.Combine(saveLabel, item.Index + "_" + Path.GetFileName(label));
-                        File.Copy(label, destLabel, overwrite: false);
-                        ReplaceClassId(destLabel, item.Index);
-                    }
-
-                    // 复制 images
-                    foreach (var image in images)
-                    {
-                        string destImage = Path.Combine(saveImage, item.Index + "_" + Path.GetFileName(image));
-                        File.Copy(image, destImage, overwrite: false);
-                    }
-                    IDictionary<int, string> names = DataGridItemsSource.ToDictionary(item => item.Index, item => item.Name);
-                    CreateConfigYaml(SavePath, ImageFolderName, names);
-
-                }
-                catch (Exception ex)
-                {
-                    failed = true;
-                    await MessageBox.Show(("处理异常：".GetLanguageValue(App.LanguageOperate) ?? "处理异常：") + ex.Message, "提示".GetLanguageValue(App.LanguageOperate) ?? "提示", Windows.Controls.@enum.MessageBoxButton.OK, Windows.Controls.@enum.MessageBoxImage.Error);
-                }
-
-            }
-            if (failed) { return; }
-            await MessageBox.Show("处理完成".GetLanguageValue(App.LanguageOperate) ?? "处理完成", "提示".GetLanguageValue(App.LanguageOperate) ?? "提示", Windows.Controls.@enum.MessageBoxButton.OK, Windows.Controls.@enum.MessageBoxImage.Information);
-            OpenFolder(SavePath);
+            await Task.Run(() => ToolDatasetWriter.Export(output, images, labels, sources));
         }
+        catch (Exception ex)
+        {
+            await MessageBox.Show(("处理异常：".GetLanguageValue(App.LanguageOperate) ?? "处理异常：") + ex.Message, "提示".GetLanguageValue(App.LanguageOperate) ?? "提示", Windows.Controls.@enum.MessageBoxButton.OK, Windows.Controls.@enum.MessageBoxImage.Error);
+            return;
+        }
+        await MessageBox.Show("处理完成".GetLanguageValue(App.LanguageOperate) ?? "处理完成", "提示".GetLanguageValue(App.LanguageOperate) ?? "提示", Windows.Controls.@enum.MessageBoxButton.OK, Windows.Controls.@enum.MessageBoxImage.Information);
+        OpenFolder(output);
     }
 
     public string ImageFolderName
@@ -254,126 +222,17 @@ public class YoloDataUnificationViewModel : BindNotify
     public List<string> CollectFiles(
         string rootPath,
         string targetFolderName,
-        IEnumerable<string>? extensions = null)
-    {
-        if (string.IsNullOrWhiteSpace(rootPath))
-            throw new ArgumentException("rootPath 不能为空");
+        IEnumerable<string>? extensions = null) => ToolDatasetWriter.CollectFiles(rootPath, targetFolderName, extensions);
 
-        if (!Directory.Exists(rootPath))
-            throw new DirectoryNotFoundException(rootPath);
+    /// <summary>替换输出副本上的类别编号，保持其余坐标精度。</summary>
+    public static void ReplaceClassId(string labelFilePath, int newClassId) => ToolDatasetWriter.ReplaceClassId(labelFilePath, newClassId);
 
-        if (string.IsNullOrWhiteSpace(targetFolderName))
-            throw new ArgumentException("targetFolderName 不能为空");
-
-        HashSet<string>? extSet = null;
-
-        if (extensions != null)
-        {
-            extSet = new HashSet<string>(
-                extensions.Select(e => e.StartsWith(".") ? e.ToLower() : "." + e.ToLower())
-            );
-        }
-
-        var result = new List<string>();
-
-        // 查找所有目标文件夹
-        var targetDirs = Directory.EnumerateDirectories(
-            rootPath,
-            targetFolderName,
-            SearchOption.AllDirectories);
-
-        foreach (var dir in targetDirs)
-        {
-            var files = Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly);
-
-            foreach (var file in files)
-            {
-                if (extSet == null)
-                {
-                    result.Add(file);
-                }
-                else
-                {
-                    var ext = Path.GetExtension(file).ToLower();
-                    if (extSet.Contains(ext))
-                        result.Add(file);
-                }
-            }
-        }
-
-        return result;
-    }
-
-
-    /// <summary>
-    /// 将 YOLO label 文件中每一行的 class id
-    /// 强制修改为指定的 classId，其它数据保持不变
-    /// </summary>
-    public static void ReplaceClassId(string labelFilePath, int newClassId)
-    {
-        var lines = File.ReadAllLines(labelFilePath);
-
-        for (int i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-
-            if (parts.Length < 5)
-                continue; // 非法行，直接跳过（防御式）
-
-            parts[0] = newClassId.ToString();
-            lines[i] = string.Join(" ", parts);
-        }
-
-        File.WriteAllLines(labelFilePath, lines);
-    }
-
-
-
-
-    /// <summary>
-    /// 在指定目录下创建 YOLO 的 config.yaml 文件
-    /// </summary>
-    /// <param name="savePath">数据集根目录</param>
-    /// <param name="imagePath">图片路径</param>
-    /// <param name="names">类别字典（key=classId, value=className）</param>
+    /// <summary>写入类别配置，不覆盖目标目录的已有配置。</summary>
     public void CreateConfigYaml(string savePath, string imagePathName, IDictionary<int, string> names)
     {
-        if (string.IsNullOrWhiteSpace(savePath))
-            throw new ArgumentException(nameof(savePath));
-
-        if (names == null || names.Count == 0)
-            throw new ArgumentException("names 不能为空");
-
         Directory.CreateDirectory(savePath);
-
-        string yamlPath = Path.Combine(savePath, "config.yaml");
-
-        var sb = new StringBuilder();
-
-        sb.AppendLine("# 缺陷识别数据集配置");
-        sb.AppendLine($"path: {YamlScalar(savePath)}");
-        sb.AppendLine($"train: {YamlScalar(imagePathName)}");
-        sb.AppendLine($"val: {YamlScalar(imagePathName)}");
-        sb.AppendLine("test:");
-        sb.AppendLine();
-        sb.AppendLine("# 类别名称");
-        sb.AppendLine("names:");
-
-        foreach (var kv in names)
-        {
-            sb.AppendLine($"  {kv.Key}: {YamlScalar(kv.Value)}");
-        }
-
-        File.WriteAllText(yamlPath, sb.ToString(), Encoding.UTF8);
+        ToolDatasetWriter.WriteConfig(Path.Combine(savePath, "config.yaml"), savePath, imagePathName, names);
     }
-
-    /// <summary>把任意文本编码为 YAML 兼容的双引号标量。</summary>
-    private static string YamlScalar(string value) => System.Text.Json.JsonSerializer.Serialize(value);
-
 
     public void OpenFolder(string folderPath)
     {

@@ -53,9 +53,10 @@ public sealed class OnnxRuntimeService(OnnxRuntimeSettingsStore store, Inference
         lock (_sync)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            store.Save(settings);
+            // 切换硬件只更新设备字段，不能将已保存的空闲回收时间覆盖为请求默认值。
+            store.SaveHardware(settings);
             sessions.InvalidateAll();
-            return settings;
+            return store.Current;
         }
     }
 }

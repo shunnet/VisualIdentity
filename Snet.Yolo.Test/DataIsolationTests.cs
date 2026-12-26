@@ -104,6 +104,34 @@ public sealed class DataIsolationTests
         }
     }
 
+    /// <summary>模拟删除事务暂存模型到回滚的时间窗，列表刷新不能将文件暂时缺失视作永久删除。</summary>
+    [Fact]
+    public async Task ModelList_DuringStagedDelete_PreservesRegistrationAfterRollback()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = "staged-delete-" + Guid.NewGuid().ToString("N");
+        var models = new ManageOperate(owner);
+        var source = Path.Combine(Path.GetTempPath(), owner + ".onnx");
+        var staged = source + ".deleting-" + Guid.NewGuid().ToString("N");
+        var index = 0;
+        try
+        {
+            await File.WriteAllBytesAsync(source, [1, 2, 3], token);
+            Assert.True((await models.AddAsync(owner, source, "fixture", OnnxType.ObjectDetection, token)).Status);
+            index = Assert.Single(await models.ListAvailableByOwnerAsync(owner, token)).index;
+            File.Move(source, staged);
+            Assert.Empty(await models.ListAvailableByOwnerAsync(owner, token));
+            File.Move(staged, source);
+            Assert.Equal(index, Assert.Single(await models.ListAvailableByOwnerAsync(owner, token)).index);
+        }
+        finally
+        {
+            if (index > 0) { await models.DeleteAsync(owner, index, false, CancellationToken.None); }
+            File.Delete(staged);
+            File.Delete(source);
+        }
+    }
+
     /// <summary>Server 上传的模型只进入上传者的列表，并由同一模型管理器删除。</summary>
     [Fact]
     public async Task ImportedModel_IsAvailableOnlyToOwner()

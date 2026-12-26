@@ -111,8 +111,8 @@ public sealed class TrainingHistoryStore
         foreach (var file in Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var record = await TryReadAsync(file, cancellationToken);
-            if (record is not null && record.Kind == kind && string.Equals(record.ProjectId, projectId, StringComparison.Ordinal)) { records.Add(record); }
+            var record = await TryReadAsync(file, kind, projectId, cancellationToken);
+            if (record is not null) { records.Add(record); }
         }
         return records.OrderByDescending(static record => record.FinishedAt).ThenByDescending(static record => record.StartedAt).ToArray();
     }
@@ -128,7 +128,7 @@ public sealed class TrainingHistoryStore
     {
         if (!IsSafeSegment(runId) || !IsSafeSegment(projectId)) { return null; }
         var path = Path.Combine(HistoryDirectory(kind, owner, projectId), runId + ".json");
-        return File.Exists(path) ? await TryReadAsync(path, cancellationToken) : null;
+        return File.Exists(path) ? await TryReadAsync(path, kind, projectId, cancellationToken) : null;
     }
 
     /// <summary>删除一条记录文件；模型和输出目录由调用方负责清理。</summary>
@@ -150,10 +150,15 @@ public sealed class TrainingHistoryStore
     private string HistoryDirectory(ProjectKind kind, string owner, string projectId)
         => Path.Combine(ProjectDirectory(kind, owner, projectId), "history");
 
-    /// <summary>读取并反序列化一个记录文件；损坏或读取失败时返回空，不影响其他记录。</summary>
-    private static async Task<TrainingRunRecord?> TryReadAsync(string path, CancellationToken cancellationToken)
+    /// <summary>列表与详情统一核对记录身份，忽略损坏、放错目录或文件名与运行标识不符的记录。</summary>
+    private static async Task<TrainingRunRecord?> TryReadAsync(string path, ProjectKind kind, string projectId, CancellationToken cancellationToken)
     {
-        try { return JsonSerializer.Deserialize<TrainingRunRecord>(await File.ReadAllTextAsync(path, cancellationToken), JsonOptions); }
+        try
+        {
+            var record = JsonSerializer.Deserialize<TrainingRunRecord>(await File.ReadAllTextAsync(path, cancellationToken), JsonOptions);
+            return record is not null && record.Kind == kind && record.ProjectId == projectId && IsSafeSegment(record.Id)
+                && record.Id == Path.GetFileNameWithoutExtension(path) ? record : null;
+        }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException) { return null; }
     }
 

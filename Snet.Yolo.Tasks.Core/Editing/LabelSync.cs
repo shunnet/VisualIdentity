@@ -143,6 +143,9 @@ public static class LabelSync
         Func<Models.ResultRow, (IReadOnlyDictionary<string, string> Renames, IReadOnlySet<string> ValidNames)> resolve)
     {
         ArgumentNullException.ThrowIfNull(tasks);
+        // 整批校验完成后才提交变更，防止后续任务发生关键点冲突时前面的任务已部分改名或删除。
+        var updates = new List<(Models.ResultRow Row, string Field, List<string> Names)>();
+        var removals = new List<(Models.Annotation Annotation, List<Models.ResultRow> Kept)>();
         var renamed = 0;
         var removed = 0;
         var affected = 0;
@@ -165,7 +168,13 @@ public static class LabelSync
                     foreach (var label in labels)
                     {
                         var name = renames.TryGetValue(label, out var target) ? target : label;
-                        if (!validNames.Contains(name)) { continue; }                     // 标签已不存在 → 丢掉
+                        // 配置查重忽略大小写，统计及 YOLO 下标映射按原文匹配，须使用当前配置里的准确拼写。
+                        if (validNames is HashSet<string> names)
+                        {
+                            if (!names.TryGetValue(name, out var canonical)) { continue; }
+                            name = canonical;
+                        }
+                        else if (!validNames.Contains(name)) { continue; }
                         if (mapped.Count == 0 && row.Type == Models.RegionType.KeyPointLabels && row.ParentId is { Length: > 0 } parent)
                         {
                             keyPoints ??= new();
@@ -185,18 +194,23 @@ public static class LabelSync
                     {
                         renamed++;
                         taskChanged = true;
-                        ValueAccess.SetStringList(row.Value, field, mapped);
+                        updates.Add((row, field, mapped));
                     }
                     kept.Add(row);
                 }
                 if (kept.Count != annotation.Result.Count)
                 {
-                    annotation.Result.Clear();
-                    annotation.Result.AddRange(kept);
-                    annotation.ResultCount = kept.Count;
+                    removals.Add((annotation, kept));
                 }
             }
             if (taskChanged) { affected++; }
+        }
+        foreach (var (row, field, names) in updates) { ValueAccess.SetStringList(row.Value!, field, names); }
+        foreach (var (annotation, kept) in removals)
+        {
+            annotation.Result.Clear();
+            annotation.Result.AddRange(kept);
+            annotation.ResultCount = kept.Count;
         }
         return new LabelSyncResult(renamed, removed, affected);
     }

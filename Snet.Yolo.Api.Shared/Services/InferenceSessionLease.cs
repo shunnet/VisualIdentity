@@ -21,6 +21,9 @@ public sealed class InferenceSessionLease : IDisposable
 
     /// <summary>当前请求使用的识别操作。</summary>
     public IdentityOperate Operate { get; }
+    /// <summary>失败时只退役本次租用的条目，后到的旧请求不影响替换会话。</summary>
+    internal void Invalidate() => Interlocked.Exchange(ref _owner, null)?.Release(_entry, failed: true);
+
     /// <summary>幂等归还引用；最后一个使用者负责释放已退役会话。</summary>
     public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release(_entry);
 }

@@ -22,6 +22,9 @@ public sealed class WorkspaceService
     private readonly ConcurrentDictionary<string, int> _projectIds = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ProjectWriteLocks = new(StringComparer.Ordinal);
 
+    // 固定数量的异步锁按用户分组，防止多个页面同时创建同名工程，不长期保存用户名。
+    private static readonly SemaphoreSlim[] CreationLocks = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     public WorkspaceService(ProjectOperate projects, ProjectTaskOperate tasks, TrainingService training, CurrentUserContext currentUser, ILogger<WorkspaceService> logger, AnomalibWorkflowService? anomalibWorkflow = null)
     {
         _projects = projects;
@@ -49,10 +52,7 @@ public sealed class WorkspaceService
     public async Task<IReadOnlyDictionary<string, string>> ListProjectNamesAsync(ProjectKind kind, CancellationToken ct = default)
     {
         var owner = await _currentUser.GetRequiredUserNameAsync();
-        var query = await _projects.QueryByOwnerAsync(owner, kind, ct);
-        return query.GetDetails(out List<ProjectData>? projects) && projects is not null
-            ? projects.ToDictionary(project => project.projectId, project => project.name, StringComparer.Ordinal)
-            : new Dictionary<string, string>(StringComparer.Ordinal);
+        return await _projects.ReadProjectNamesAsync(owner, kind, ct);
     }
 
     public async Task<WorkspaceProject?> GetProjectAsync(string projectId, CancellationToken ct = default)
@@ -90,17 +90,29 @@ public sealed class WorkspaceService
             CreatedAt = p.createTime,
             UpdatedAt = p.updateTime,
         };
-        var tq = await _tasks.QueryTasksAsync(p.id, ct);
-        if (tq.GetDetails(out List<TaskData>? tasks))
-        {
-            wp.Tasks = new List<AnnotationTask>();
-            foreach (var taskRow in (tasks ?? new()).OrderBy(task => task.taskIndex))
-            {
-                wp.Tasks.Add(DeserializeTask(taskRow));
-            }
-        }
+        var tasks = await _tasks.ReadTaskSnapshotsAsync(p.id, ct);
+        wp.Tasks = tasks.Select(DeserializeTask).ToList();
         wp.StorageFingerprint = Fingerprint(wp);
         return wp;
+    }
+
+    /// <summary>在同一用户的创建锁内按工程类型检查重名并创建，仅查询工程元数据。</summary>
+    /// <returns>同类工程已存在同名记录时返回 false，读取或写入失败则抛出异常。</returns>
+    public async Task<bool> TryCreateProjectAsync(WorkspaceProject project, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(project.Name);
+        project.Name = project.Name.Trim();
+        var owner = await _currentUser.GetRequiredUserNameAsync();
+        var gate = CreationLocks[(uint)StringComparer.Ordinal.GetHashCode(owner) % CreationLocks.Length];
+        await gate.WaitAsync(ct);
+        try
+        {
+            var existing = await _projects.ReadProjectNamesAsync(owner, project.Kind, ct);
+            if (existing.Values.Contains(project.Name, StringComparer.OrdinalIgnoreCase)) { return false; }
+            await SaveProjectAsync(project, ct);
+            return true;
+        }
+        finally { gate.Release(); }
     }
 
     public async Task SaveProjectAsync(WorkspaceProject project, CancellationToken ct = default)
@@ -120,6 +132,7 @@ public sealed class WorkspaceService
     {
         var pd = new ProjectData { owner = owner, projectId = project.Id, name = project.Name, describe = project.Description, kind = project.Kind, overlayOpacity = project.OverlayOpacity, labelConfigXml = project.LabelConfigXml };
         var find = await _projects.QueryAsync(owner, project.Id, ct);
+        ct.ThrowIfCancellationRequested();
         if (find.GetDetails(out List<ProjectData>? exist) && exist is { Count: > 0 })
         {
             var current = await BuildProject(exist[0], ct);
@@ -132,6 +145,9 @@ public sealed class WorkspaceService
         {
             if (project.StorageFingerprint is not null)
             { throw new InvalidOperationException("工程已删除，不能通过旧快照重新创建。"); }
+            // DBOperate 在无记录与异常时都返回失败。新建前独立确认工程确实不存在。
+            var names = await _projects.ReadProjectNamesAsync(owner, null, ct);
+            if (names.ContainsKey(project.Id)) { throw new InvalidOperationException("工程已存在，请刷新后重试。"); }
             var add = await _projects.AddAsync(pd, ct);
             if (!add.Status) { throw new InvalidOperationException(add.Message ?? $"Project '{project.Id}' could not be created."); }
             var after = await _projects.QueryAsync(owner, project.Id, ct);

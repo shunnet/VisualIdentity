@@ -20,6 +20,22 @@ public sealed class TrainingResultsReaderTests
     private static string Row(int epoch, double precision, double recall, double map50, double map5095)
         => $"{epoch},1.0,2.0,3.0,0.5,{precision.ToString(System.Globalization.CultureInfo.InvariantCulture)},{recall.ToString(System.Globalization.CultureInfo.InvariantCulture)},{map50.ToString(System.Globalization.CultureInfo.InvariantCulture)},{map5095.ToString(System.Globalization.CultureInfo.InvariantCulture)},1,2,3,0.001";
 
+    /// <summary>无效的最后一行不能覆盖有效的最佳指标，也不能绕过训练集自检。</summary>
+    [Fact]
+    public void Read_IgnoresNonFiniteMetrics()
+    {
+        var path = WriteCsv(Row(1, double.PositiveInfinity, 0.8, 0.32, 0.17), Row(2, 0.5, 0.5, double.NaN, 0.7));
+        try
+        {
+            var summary = TrainingResultsReader.Read(path);
+            Assert.NotNull(summary);
+            Assert.Equal(0.32, summary.Map50);
+            Assert.Equal(0, summary.Precision);
+            Assert.True(TrainingResultsReader.NeedsTrainSetSelfCheck(summary, 42));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
     [Fact]
     public void Read_TakesBestEpoch_NotLastRow()
     {

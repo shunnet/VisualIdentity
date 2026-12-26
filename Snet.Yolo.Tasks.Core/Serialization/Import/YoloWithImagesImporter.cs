@@ -94,7 +94,11 @@ public static class YoloWithImagesImporter
             IReadOnlyList<YoloImportBox> boxes = Array.Empty<YoloImportBox>();
             if (entries.TryGetValue(labelPath, out var labelEntry))
             {
-                matchedLabels.Add(labelEntry.Path);
+                // 同一目录下 a.jpg 和 a.png 都会匹配 a.txt，不能静默把同一标注复制给两张不同的图。
+                if (!matchedLabels.Add(labelEntry.Path))
+                {
+                    throw new InvalidDataException($"标注 {labelEntry.Path} 同时匹配多张图片，请为同目录下的图片指定不同的文件主名。");
+                }
                 boxes = ParseBoxes(labelEntry.Entry, labelEntry.Path, classes.Count);
             }
             else
