@@ -10,7 +10,7 @@ using System.Text.Json.Serialization;
 public sealed class AnomalibRunMetricsFile
 {
     /// <summary>宽松的读取选项：忽略未知字段，字段名大小写不敏感。</summary>
-    private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly ServerJsonContext JsonContext = new(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
     /// <summary>训练所用显卡名称；CPU 训练为空。</summary>
     [JsonPropertyName("gpuName")] public string? GpuName { get; init; }
@@ -55,7 +55,7 @@ public sealed class AnomalibRunMetricsFile
     {
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<AnomalibRunMetricsFile>(File.ReadAllText(path), ReadOptions) : null;
+            return File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), JsonContext.AnomalibRunMetricsFile) : null;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }

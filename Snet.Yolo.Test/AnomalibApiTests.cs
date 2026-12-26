@@ -38,6 +38,7 @@ public sealed class AnomalibApiTests
     [InlineData(AnomalibModelKind.PatchCore, AnomalibAlgorithm.PatchCore)]
     public async Task ImportedOnnx_CanBeManagedAndRecognizeAnImage(AnomalibModelKind kind, AnomalibAlgorithm algorithm)
     {
+        var testToken = TestContext.Current.CancellationToken;
         var storageRoot = Path.Combine(Path.GetTempPath(), "snet-anomalib-api-test-" + Guid.NewGuid().ToString("N"));
         var registry = new AnomalibModelRegistry(storageRoot);
         using var inference = new AnomalibOnnxInference(new CpuOptionsFactory());
@@ -85,15 +86,15 @@ public sealed class AnomalibApiTests
             using var package = new MemoryStream();
             using (var zip = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
             {
-                using (var entry = zip.CreateEntry("model.onnx").Open()) { await entry.WriteAsync(bytes); }
+                using (var entry = zip.CreateEntry("model.onnx").Open()) { await entry.WriteAsync(bytes, testToken); }
                 using (var entry = zip.CreateEntry("model.manifest.json").Open())
                 using (var writer = new StreamWriter(entry)) { await writer.WriteAsync(manifest); }
             }
             package.Position = 0;
             var upload = new FormFile(package, 0, package.Length, "file", "fixture.zip");
             Assert.IsType<OkObjectResult>(await controller.ImportAsync(upload, name, "fixture", kind));
-            model = Assert.Single(await registry.ListAsync("snet"), item => item.Name == name);
-            Assert.DoesNotContain(await new AnomalibModelRegistry().ListAsync("snet"), item => item.RunId == model.RunId);
+            model = Assert.Single(await registry.ListAsync("snet", testToken), item => item.Name == name);
+            Assert.DoesNotContain(await new AnomalibModelRegistry().ListAsync("snet", testToken), item => item.RunId == model.RunId);
             Assert.IsType<OkObjectResult>(await controller.GetAsync(model.ProjectId, model.RunId));
             Assert.IsType<OkObjectResult>(await controller.UpdateAsync(model.ProjectId, model.RunId,
                 new UpdateAnomalibModelRequest { Name = name + "-updated", Description = "edited" }));
@@ -119,10 +120,11 @@ public sealed class AnomalibApiTests
         }
         finally
         {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
             if (model is not null)
             {
                 inference.Release(model.OnnxPath);
-                await registry.DeleteAsync("snet", model.ProjectId, model.RunId);
+                await registry.DeleteAsync("snet", model.ProjectId, model.RunId, cleanupTimeout.Token);
             }
             if (Directory.Exists(storageRoot)) { Directory.Delete(storageRoot, recursive: true); }
         }

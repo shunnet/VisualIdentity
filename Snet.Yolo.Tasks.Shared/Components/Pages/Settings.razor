@@ -9,7 +9,7 @@
 @inject ThemeManager Theme
 @inject LanguageManager Language
 @inject ToastService Toast
-@inject IJSRuntime Js
+@inject BrowserAppearance Appearance
 @inject OnnxRuntimeSettingsStore RuntimeStore
 @inject OnnxRuntimeSettingsService RuntimeSettings
 @inject SystemMetrics Metrics
@@ -22,7 +22,7 @@
 <div class="ls-page-head">
     <h1 class="ls-page-title ls-page-title-with-icon"><i class="bi bi-gear" aria-hidden="true"></i>@T("Settings")</h1>
     <div class="ls-page-actions">
-        <button type="button" class="btn btn-primary btn-sm" @onclick="SaveAsync" disabled="@(_saving || _uploading || _shell is null)"><i class="bi bi-check2" aria-hidden="true"></i>@T("SettingsSave")</button>
+        <button type="button" class="btn btn-primary btn-sm" @onclick="SaveAsync" disabled="@(_saving || _uploading)"><i class="bi bi-check2" aria-hidden="true"></i>@T("SettingsSave")</button>
     </div>
 </div>
 <div class="ls-refined-page ls-settings-page">
@@ -50,14 +50,14 @@
                 <div class="ls-settings-themes" role="radiogroup" aria-label="@T("ThemeLabel")">
                     @foreach (var theme in new[] { "light", "dark" })
                     {
-                        <button type="button" class="ls-settings-theme @(Theme.Current == theme ? "active" : null)" role="radio" aria-checked="@((Theme.Current == theme) ? "true" : "false")" @onclick="() => SelectThemeAsync(theme)" disabled="@(_shell is null || _saving)">
+                        <button type="button" class="ls-settings-theme @(Theme.Current == theme ? "active" : null)" role="radio" aria-checked="@((Theme.Current == theme) ? "true" : "false")" @onclick="() => SelectThemeAsync(theme)" disabled="@(_saving)">
                             <span class="ls-settings-theme-preview @theme" aria-hidden="true"><span class="ls-settings-mini-side"></span><span class="ls-settings-mini-main"><span></span><span></span><span></span><span></span></span></span>
                             <span class="ls-settings-theme-label"><i class="bi @(theme == "dark" ? "bi-moon-stars" : "bi-sun")" aria-hidden="true"></i>@T(theme == "dark" ? "SettingsDark" : "SettingsLight") @if (Theme.Current == theme) { <i class="bi bi-check2 ms-auto" aria-hidden="true"></i> }</span>
                         </button>
                     }
                 </div>
                 <label class="ls-field-label" for="settings-language"><i class="bi bi-translate me-2" aria-hidden="true"></i>@T("Language")</label>
-                <select id="settings-language" class="form-select" value="@Language.CurrentLanguageCode" @onchange="SelectLanguageAsync" disabled="@(_shell is null || _saving)">
+                <select id="settings-language" class="form-select" value="@Language.CurrentLanguageCode" @onchange="SelectLanguageAsync" disabled="@(_saving)">
                     @foreach (var option in LanguageManager.SupportedLanguages) { <option value="@option.Code">@option.DisplayName</option> }
                 </select>
                 <p class="ls-hint mt-3 mb-0">@T(_admin ? "SettingsDefaultsHint" : "SettingsPreferencesHint")</p>
@@ -187,7 +187,6 @@
     private bool _admin, _saving;
     /// <summary>品牌上传状态跨页面和刷新保持。</summary>
     private bool _uploading => Uploads.GetJob("settings:logo")?.IsRunning == true;
-    private IJSObjectReference? _shell;
     private readonly CancellationTokenSource _runtimeCancellation = new();
     private OnnxRuntimeHardware _runtimeHardware;
     private int _runtimeGpuId;
@@ -341,16 +340,6 @@
         _environmentPoll = Components.Any(component => ResetStatus(component)?.IsActive == true) ? PollEnvironmentAsync(_runtimeCancellation.Token) : null;
     }
 
-    /// <summary>首屏连接后加载本浏览器的外观偏好。</summary>
-    /// <param name="firstRender">是否首次渲染。</param>
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!firstRender) { return; }
-        _shell = await Js.InvokeAsync<IJSObjectReference>("import", WebAssetVersion.Versioned("./js/app-shell.js"));
-        Theme.SetTheme(await _shell.InvokeAsync<string>("getTheme"));
-        StateHasChanged();
-    }
-
     /// <summary>从独立任务恢复品牌草稿，上传本身不保存全局外观。</summary>
     private void OnLogoUploaded() => _ = InvokeAsync(() => { _logo = LogoDrafts.Read(_owner) ?? _logo; StateHasChanged(); });
 
@@ -359,37 +348,26 @@
 
     /// <summary>更新当前浏览器主题。</summary>
     /// <param name="theme">明亮或暗黑主题。</param>
-    private async Task SelectThemeAsync(string theme)
-    {
-        if (_shell is null) { return; }
-        await _shell.InvokeVoidAsync("setTheme", theme);
-        Theme.SetTheme(theme);
-    }
+    private Task SelectThemeAsync(string theme) => Appearance.SetThemeAsync(theme);
 
     /// <summary>更新当前浏览器语言。</summary>
     /// <param name="args">下拉框选择值。</param>
-    private async Task SelectLanguageAsync(ChangeEventArgs args)
-    {
-        if (_shell is null) { return; }
-        var language = args.Value?.ToString() ?? LanguageManager.DefaultLanguageCode;
-        await _shell.InvokeVoidAsync("setLanguage", language);
-        Language.SetLanguage(language);
-    }
+    private Task SelectLanguageAsync(ChangeEventArgs args)
+        => Appearance.SetLanguageAsync(args.Value?.ToString() ?? LanguageManager.DefaultLanguageCode);
 
     /// <summary>管理员保存站点品牌和默认外观；普通用户只保存当前浏览器偏好。</summary>
     private async Task SaveAsync()
     {
-        if (_saving || _uploading || _shell is null) { return; }
+        if (_saving || _uploading) { return; }
         _saving = true;
         try
         {
+            if (!await Appearance.SaveAsync()) { return; }
             if (_admin)
             {
                 Store.Save(new AppearanceSettings { Title = _title, Description = _description, LogoDataUrl = _logo, Language = Language.CurrentLanguageCode, Theme = Theme.Current });
                 LogoDrafts.Clear(_owner);
             }
-            await _shell.InvokeVoidAsync("setTheme", Theme.Current);
-            await _shell.InvokeVoidAsync("setLanguage", Language.CurrentLanguageCode);
             Toast.ShowSuccess(T("SettingsSaved"));
         }
         catch (ArgumentException) { Toast.ShowError(T("SettingsInvalidTitle")); }
@@ -461,7 +439,5 @@
         await _runtimeCancellation.CancelAsync();
         if (_environmentPoll is not null) { try { await _environmentPoll; } catch (OperationCanceledException) { } }
         _runtimeCancellation.Dispose();
-        if (_shell is null) { return; }
-        try { await _shell.DisposeAsync(); } catch (JSDisconnectedException) { }
     }
 }

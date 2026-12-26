@@ -7,8 +7,10 @@ namespace Snet.Yolo.Server.sam;
 public sealed partial class SamModelStore
 {
     private sealed record VersionState(SamInstalledModel Active, SamInstalledModel? Previous);
-    private sealed record SavedModel(SamModelDefinition Definition, bool Legacy);
-    private sealed record SavedState(SavedModel Active, SavedModel? Previous);
+    /// <summary>保存模型版本的定义与旧版路径标志，供预生成序列化上下文读取。</summary>
+    internal sealed record SavedModel(SamModelDefinition Definition, bool Legacy);
+    /// <summary>当前与可回滚版本的持久化快照。</summary>
+    internal sealed record SavedState(SavedModel Active, SavedModel? Previous);
     private readonly ConcurrentDictionary<SamModelKind, VersionState> _states = new();
 
     /// <summary>获取已部署版本；不会查询网络或自动更新。</summary>
@@ -85,7 +87,7 @@ public sealed partial class SamModelStore
     {
         var path = StatePath(key);
         if (!File.Exists(path)) { return new(CreateInstalled(Recommended(key), legacy: true), null); }
-        var saved = JsonSerializer.Deserialize<SavedState>(File.ReadAllText(path)) ?? throw new InvalidDataException("SAM 版本记录无效。");
+        var saved = JsonSerializer.Deserialize(File.ReadAllText(path), ServerJsonContext.Default.SavedState) ?? throw new InvalidDataException("SAM 版本记录无效。");
         if (saved.Active?.Definition is null || saved.Active.Definition.Kind != key || (saved.Previous is not null && (saved.Previous.Definition is null || saved.Previous.Definition.Kind != key))) { throw new InvalidDataException("SAM 版本记录与模型类型不匹配。"); }
         return new(CreateInstalled(saved.Active.Definition, saved.Active.Legacy),
             saved.Previous is null ? null : CreateInstalled(saved.Previous.Definition, saved.Previous.Legacy));
@@ -99,7 +101,11 @@ public sealed partial class SamModelStore
         try
         {
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            { await JsonSerializer.SerializeAsync(output, new SavedState(Save(state.Active), state.Previous is null ? null : Save(state.Previous)), cancellationToken: token); await output.FlushAsync(token); }
+            {
+                var saved = new SavedState(Save(state.Active), state.Previous is null ? null : Save(state.Previous));
+                await JsonSerializer.SerializeAsync(output, saved, ServerJsonContext.Default.SavedState, token);
+                await output.FlushAsync(token);
+            }
             token.ThrowIfCancellationRequested(); File.Move(temporary, path, true);
             _states[kind] = state;
         }

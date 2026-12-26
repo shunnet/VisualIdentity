@@ -96,23 +96,33 @@ public sealed class ReviewFixRegressionTests
     [Fact]
     public async Task InferenceCache_DisposesSessionCreatedDuringShutdownAfterLeaseEnds()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var cache = new InferenceSessionCache();
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var continueFactory = new ManualResetEventSlim();
         var acquisition = Task.Run(() => cache.Acquire("cpu:8:model", () =>
         {
-            started.Set();
-            if (!continueFactory.Wait(TimeSpan.FromSeconds(5))) { throw new TimeoutException(); }
+            started.TrySetResult();
+            if (!continueFactory.Wait(TimeSpan.FromSeconds(10), testToken)) { throw new TimeoutException(); }
             return new IdentityOperate();
-        }));
+        }), testToken);
 
-        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
-        cache.Dispose();
-        continueFactory.Set();
-        using var lease = await acquisition.WaitAsync(TimeSpan.FromSeconds(10));
-        var operate = lease.Operate;
-        lease.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => operate.RunAsync(new ObjectDetectionData(), CancellationToken.None));
+        IdentityOperate operate;
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), testToken);
+            cache.Dispose();
+        }
+        finally
+        {
+            // 先唤醒工厂并回收竞态中可能创建的租约，避免取消后工作线程仍使用已释放的事件。
+            continueFactory.Set();
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            using var lease = await acquisition.WaitAsync(cleanupTimeout.Token);
+            operate = lease.Operate;
+        }
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => operate.RunAsync(new ObjectDetectionData(), testToken));
     }
 
     [Fact]
@@ -121,7 +131,7 @@ public sealed class ReviewFixRegressionTests
         using var inference = new AnomalibOnnxInference(new CpuOptionsFactory());
         inference.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-            inference.IdentifyAsync("missing.onnx", "missing.json", "missing.png"));
+            inference.IdentifyAsync("missing.onnx", "missing.json", "missing.png", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     private sealed class CpuOptionsFactory : IAnomalibSessionOptionsFactory

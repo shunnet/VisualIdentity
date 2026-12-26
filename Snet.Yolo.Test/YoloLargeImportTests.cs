@@ -29,6 +29,7 @@ public sealed class YoloLargeImportTests
     [InlineData(2700, false)]
     public void Inspect_Uses256GiBExpandedImageBudget(int imageCount, bool accepted)
     {
+        var testToken = TestContext.Current.CancellationToken;
         // 只改中央目录声明的解压大小来测试资源闸门；图片真实内容仍由导入时的解码器单独验证。
         var files = new List<ExportFile> { new("classes.txt", Encoding.UTF8.GetBytes("0 part\n")) };
         files.AddRange(Enumerable.Range(1, imageCount).Select(index => new ExportFile($"images/{index}.png", [1])));
@@ -48,8 +49,8 @@ public sealed class YoloLargeImportTests
         }
         using var input = new MemoryStream(bytes);
         using var archive = new ZipArchive(input, ZipArchiveMode.Read);
-        if (accepted) { Assert.Equal(imageCount, YoloWithImagesImporter.Inspect(archive).Images.Count); }
-        else { Assert.Contains("256 GiB", Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive)).Message); }
+        if (accepted) { Assert.Equal(imageCount, YoloWithImagesImporter.Inspect(archive, testToken).Images.Count); }
+        else { Assert.Contains("256 GiB", Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, testToken)).Message); }
     }
 
     /// <summary>取消后不能继续遍历和解析大型 ZIP。</summary>

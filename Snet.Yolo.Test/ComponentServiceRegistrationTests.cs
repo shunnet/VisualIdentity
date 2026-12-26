@@ -12,9 +12,10 @@ public sealed class ComponentServiceRegistrationTests(DevelopmentTasksFactory fa
 {
     /// <summary>枚举程序集内全部组件的注入属性（含私有与基类声明），逐个在宿主容器中解析。</summary>
     [Fact]
-    public void EveryInjectedComponentServiceIsRegistered()
+    public async Task EveryInjectedComponentServiceIsRegistered()
     {
-        using var scope = factory.Services.CreateScope();
+        // 组件可能持有需要异步释放的浏览器模块，按真实 Blazor 电路的方式结束整个作用域。
+        await using var scope = factory.Services.CreateAsyncScope();
         var missing = new List<string>();
         var components = typeof(App).Assembly.GetTypes().Where(static type => typeof(IComponent).IsAssignableFrom(type) && !type.IsAbstract);
         foreach (var component in components)

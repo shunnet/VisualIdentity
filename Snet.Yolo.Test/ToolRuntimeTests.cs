@@ -23,7 +23,7 @@ public sealed class ToolRuntimeTests : IDisposable
         using (var runtime = new ToolRuntimeService(new(path)))
         {
             Assert.Equal(OnnxRuntimeHardware.Cpu, runtime.Current.Hardware);
-            runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cpu, GpuId = 2 });
+            runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cpu, GpuId = 2 }, TestContext.Current.CancellationToken);
         }
         using var reopened = new ToolRuntimeService(new(path));
         Assert.Equal(OnnxRuntimeHardware.Cpu, reopened.Current.Hardware);
@@ -37,7 +37,7 @@ public sealed class ToolRuntimeTests : IDisposable
         using var runtime = CreateRuntime();
         var model = WriteModel("one.onnx");
         using var first = runtime.Acquire(model, OnnxType.ObjectDetection);
-        runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cpu, GpuId = 3 });
+        runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cpu, GpuId = 3 }, TestContext.Current.CancellationToken);
         using var second = runtime.Acquire(model, OnnxType.ObjectDetection);
         Assert.Same(first.Operate, second.Operate);
     }
@@ -46,12 +46,13 @@ public sealed class ToolRuntimeTests : IDisposable
     [Fact]
     public void UnavailableGpu_PreservesSavedDeviceAndSession()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var runtime = CreateRuntime();
-        runtime.Configure(new());
+        runtime.Configure(new(), testToken);
         var original = File.ReadAllBytes(Path.Combine(_root, "hardware.json"));
         var model = WriteModel("one.onnx");
         using var before = runtime.Acquire(model, OnnxType.ObjectDetection);
-        Assert.ThrowsAny<Exception>(() => runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cuda, GpuId = int.MaxValue }));
+        Assert.ThrowsAny<Exception>(() => runtime.Configure(new() { Hardware = OnnxRuntimeHardware.Cuda, GpuId = int.MaxValue }, testToken));
         Assert.Equal(OnnxRuntimeHardware.Cpu, runtime.Current.Hardware);
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(_root, "hardware.json")));
         using var after = runtime.Acquire(model, OnnxType.ObjectDetection);
@@ -86,7 +87,7 @@ public sealed class ToolRuntimeTests : IDisposable
         runtime.Dispose();
         Assert.True((await lease.Operate.RunAsync(Image(), TestContext.Current.CancellationToken)).Status);
         Assert.Throws<ObjectDisposedException>(() => runtime.Acquire(WriteModel("two.onnx"), OnnxType.ObjectDetection));
-        Assert.Throws<ObjectDisposedException>(() => runtime.Configure(new()));
+        Assert.Throws<ObjectDisposedException>(() => runtime.Configure(new(), TestContext.Current.CancellationToken));
         lease.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => lease.Operate.RunAsync(Image(), TestContext.Current.CancellationToken));
     }
@@ -114,7 +115,7 @@ public sealed class ToolRuntimeTests : IDisposable
         using var runtime = new ToolRuntimeService(new(Path.Combine(blocked, "hardware.json")));
         var model = WriteModel("one.onnx");
         using var first = runtime.Acquire(model, OnnxType.ObjectDetection);
-        Assert.ThrowsAny<IOException>(() => runtime.Configure(new() { GpuId = 2 }));
+        Assert.ThrowsAny<IOException>(() => runtime.Configure(new() { GpuId = 2 }, TestContext.Current.CancellationToken));
         Assert.Equal(0, runtime.Current.GpuId);
         using var second = runtime.Acquire(model, OnnxType.ObjectDetection);
         Assert.Same(first.Operate, second.Operate);

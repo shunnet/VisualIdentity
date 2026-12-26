@@ -100,92 +100,97 @@ public sealed class TrainingCoreTests
     [Fact]
     public async Task ProjectAggregateWrites_AreTransactionalAndQueryable()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var projectKey = "test-" + Guid.NewGuid().ToString("N");
         var owner = "owner-" + Guid.NewGuid().ToString("N");
         await using var projects = new Snet.Yolo.Server.ProjectOperate(projectKey + "-projects");
         await using var tasks = new Snet.Yolo.Server.ProjectTaskOperate(projectKey + "-tasks");
         var project = new Snet.Yolo.Server.models.data.ProjectData { owner = owner, projectId = projectKey, name = "transaction-test" };
 
-        var added = await projects.AddAsync(project);
+        var added = await projects.AddAsync(project, testToken);
         Assert.True(added.Status, added.Message);
         try
         {
-            var queriedProject = await projects.QueryAsync(owner, projectKey);
+            var queriedProject = await projects.QueryAsync(owner, projectKey, testToken);
             Assert.True(queriedProject.GetDetails(out List<Snet.Yolo.Server.models.data.ProjectData>? projectRows));
             var storageId = Assert.Single(projectRows!).id;
 
             var replaced = await tasks.ReplaceTasksAsync(storageId, new List<Snet.Yolo.Server.models.data.TaskData>
             {
                 new() { projectId = storageId, taskIndex = 0, dataJson = "{\"value\":1}" },
-            });
+            }, testToken);
             Assert.True(replaced.Status, replaced.Message);
-            var queriedTasks = await tasks.QueryTasksAsync(storageId);
+            var queriedTasks = await tasks.QueryTasksAsync(storageId, testToken);
             Assert.True(queriedTasks.GetDetails(out List<Snet.Yolo.Server.models.data.TaskData>? taskRows));
             Assert.Single(taskRows!);
 
-            var deleted = await projects.DeleteAggregateAsync(storageId, owner, projectKey);
+            var deleted = await projects.DeleteAggregateAsync(storageId, owner, projectKey, testToken);
             Assert.True(deleted.Status, deleted.Message);
-            var afterDelete = await tasks.QueryTasksAsync(storageId);
+            var afterDelete = await tasks.QueryTasksAsync(storageId, testToken);
             var hasRemaining = afterDelete.GetDetails(out List<Snet.Yolo.Server.models.data.TaskData>? remaining);
             Assert.True(!hasRemaining || remaining is null || remaining.Count == 0);
         }
         finally
         {
-            await projects.DeleteAsync(owner, projectKey);
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await projects.DeleteAsync(owner, projectKey, cleanupTimeout.Token);
         }
     }
 
     [Fact]
     public async Task UserUpdate_PersistsSelectedFieldsAndNewPassword()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var key = "test-user-" + Guid.NewGuid().ToString("N");
         await using var users = new Snet.Yolo.Server.UserOperate(key);
         var username = "user-" + Guid.NewGuid().ToString("N");
         var index = 0;
 
-        var added = await users.AddAsync(username, "old-password", "User");
+        var added = await users.AddAsync(username, "old-password", "User", testToken);
         Assert.True(added.Status, added.Message);
         try
         {
-            var query = await users.QueryAsync();
+            var query = await users.QueryAsync(testToken);
             Assert.True(query.GetDetails(out List<Snet.Yolo.Server.models.data.UserData>? rows));
             index = Assert.Single(rows!, user => user.username == username).index;
 
-            var updated = await users.UpdateAsync(index, "new-password", "Admin", false);
+            var updated = await users.UpdateAsync(index, "new-password", "Admin", false, testToken);
             Assert.True(updated.Status, updated.Message);
-            var afterUpdate = await users.QueryAsync(index);
+            var afterUpdate = await users.QueryAsync(index, testToken);
             Assert.True(afterUpdate.GetDetails(out List<Snet.Yolo.Server.models.data.UserData>? updatedRows));
             var updatedUser = Assert.Single(updatedRows!);
             Assert.Equal("Admin", updatedUser.role);
             Assert.Equal(0, updatedUser.active);
-            Assert.False((await users.VerifyAsync(username, "new-password")).Status);
+            Assert.False((await users.VerifyAsync(username, "new-password", testToken)).Status);
 
-            var reactivated = await users.UpdateAsync(index, null, null, true);
+            var reactivated = await users.UpdateAsync(index, null, null, true, testToken);
             Assert.True(reactivated.Status, reactivated.Message);
-            Assert.True((await users.VerifyAsync(username, "new-password")).Status);
+            Assert.True((await users.VerifyAsync(username, "new-password", testToken)).Status);
         }
         finally
         {
-            if (index != 0) { await users.DeleteAsync(index); }
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            if (index != 0) { await users.DeleteAsync(index, cleanupTimeout.Token); }
         }
     }
 
     [Fact]
     public async Task BootstrapPassword_CanRecoverExistingAdministrator()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var previous = Environment.GetEnvironmentVariable("SNET_BOOTSTRAP_ADMIN_PASSWORD");
         var password = "recovery-" + Guid.NewGuid().ToString("N");
         try
         {
             await using (var seed = new Snet.Yolo.Server.UserOperate("seed-" + Guid.NewGuid().ToString("N")))
             {
-                Assert.True((await seed.QueryAsync()).Status);
+                Assert.True((await seed.QueryAsync(testToken)).Status);
             }
 
             Environment.SetEnvironmentVariable("SNET_BOOTSTRAP_ADMIN_PASSWORD", password);
             await using var recovered = new Snet.Yolo.Server.UserOperate("recover-" + Guid.NewGuid().ToString("N"));
-            Assert.True((await recovered.QueryAsync()).Status);
-            Assert.True((await recovered.VerifyAsync("snet", password)).Status);
+            Assert.True((await recovered.QueryAsync(testToken)).Status);
+            Assert.True((await recovered.VerifyAsync("snet", password, testToken)).Status);
         }
         finally
         {
@@ -196,6 +201,7 @@ public sealed class TrainingCoreTests
     [Fact]
     public async Task EmptyUserStore_CreatesRequestedDefaultAdministrator()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var previous = Environment.GetEnvironmentVariable("SNET_BOOTSTRAP_ADMIN_PASSWORD");
         try
         {
@@ -206,15 +212,15 @@ public sealed class TrainingCoreTests
                 Snet.Yolo.Server.handler.PublicHandler.DefaultDBName);
             await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={databasePath}"))
             {
-                await connection.OpenAsync();
+                await connection.OpenAsync(testToken);
                 await using var command = connection.CreateCommand();
                 command.CommandText = "DELETE FROM [UserData]";
-                await command.ExecuteNonQueryAsync();
+                await command.ExecuteNonQueryAsync(testToken);
             }
 
             await using var initialized = new Snet.Yolo.Server.UserOperate("initialize-" + Guid.NewGuid().ToString("N"));
-            Assert.True((await initialized.QueryAsync()).Status);
-            Assert.True((await initialized.VerifyAsync("snet", "123456")).Status);
+            Assert.True((await initialized.QueryAsync(testToken)).Status);
+            Assert.True((await initialized.VerifyAsync("snet", "123456", testToken)).Status);
         }
         finally
         {

@@ -28,7 +28,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(export.Files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var plan = YoloWithImagesImporter.Inspect(archive);
+        var plan = YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "part" }, plan.Classes);
         var image = Assert.Single(plan.Images);
@@ -56,7 +56,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var plan = YoloWithImagesImporter.Inspect(archive);
+        var plan = YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken);
 
         var image = Assert.Single(plan.Images);
         Assert.Empty(image.Boxes);
@@ -80,7 +80,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("labels 目录", exception.Message, StringComparison.Ordinal);
         Assert.Contains("annotations/1.txt", exception.Message, StringComparison.Ordinal);
@@ -100,7 +100,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var plan = YoloWithImagesImporter.Inspect(archive);
+        var plan = YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, plan.Images.Count);
         Assert.Equal(2, plan.UnlabeledImageCount);
@@ -120,7 +120,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("没有对应图片", exception.Message, StringComparison.Ordinal);
     }
@@ -139,7 +139,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("不受支持的图片格式", exception.Message, StringComparison.Ordinal);
         Assert.Contains("images/2.tif", exception.Message, StringComparison.Ordinal);
@@ -158,7 +158,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -188,7 +188,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var plan = YoloWithImagesImporter.Inspect(archive);
+        var plan = YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "Feathers", "Down" }, plan.Classes);
         Assert.Equal(3, plan.Images.Count);
@@ -252,7 +252,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var plan = YoloWithImagesImporter.Inspect(archive);
+        var plan = YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "FromClassesTxt" }, plan.Classes);
     }
@@ -271,7 +271,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("重复路径", exception.Message, StringComparison.Ordinal);
     }
@@ -290,7 +290,7 @@ public sealed class YoloImportTests
         using var stream = new MemoryStream(ZipHelper.Pack(files));
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive));
+        var exception = Assert.Throws<InvalidDataException>(() => YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("内容不一致", exception.Message, StringComparison.Ordinal);
     }

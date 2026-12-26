@@ -26,7 +26,7 @@ public sealed class OnnxRuntimeSettingsStore
         if (!File.Exists(_path)) { return; }
         try
         {
-            var saved = JsonSerializer.Deserialize<OnnxRuntimeSettings>(File.ReadAllText(_path))
+            var saved = JsonSerializer.Deserialize(File.ReadAllText(_path), ServerJsonContext.Default.OnnxRuntimeSettings)
                 ?? throw new InvalidDataException("ONNX Runtime 配置为空。");
             saved.Validate();
             _current = saved;
@@ -65,7 +65,7 @@ public sealed class OnnxRuntimeSettingsStore
             var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(temporary, JsonSerializer.Serialize(settings));
+                File.WriteAllText(temporary, JsonSerializer.Serialize(settings, ServerJsonContext.Default.OnnxRuntimeSettings));
                 File.Move(temporary, _path, overwrite: true);
                 _current = settings;
             }

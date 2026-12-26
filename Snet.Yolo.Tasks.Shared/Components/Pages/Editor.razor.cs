@@ -3,6 +3,7 @@ namespace Snet.Yolo.Tasks.Components.Pages;
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
+using Microsoft.Extensions.Logging;
 using Snet.Yolo.Server.models;
 using Snet.Yolo.Tasks.Core.Config;
 using Snet.Yolo.Tasks.Core.Editing;
@@ -35,6 +36,7 @@ public partial class Editor : ComponentBase, IAsyncDisposable
 
     [Inject] private WorkspaceService Workspaces { get; set; } = default!;
     [Inject] private NavigationManager Navigation { get; set; } = default!;
+    [Inject] private ILogger<Editor> Logger { get; set; } = default!;
     [Inject] private IJSRuntime Js { get; set; } = default!;
     [Inject] public LanguageManager Language { get; set; } = default!;
 
@@ -336,7 +338,7 @@ public partial class Editor : ComponentBase, IAsyncDisposable
             StateHasChanged();
             try
             {
-                await _module.InvokeAsync<object?>("init", CanvasId, _imageUrl, _dotnetRef);   // 等图片真正解码完（大图几十 MB）
+                await _module.InvokeVoidAsync("init", CanvasId, _imageUrl, _dotnetRef);   // 等图片真正解码完（大图几十 MB）
                 await _module.InvokeVoidAsync("setMode", CanvasId, _activeTool);
                 if (_session is not null) { await _module.InvokeVoidAsync("pushState", CanvasId, new { regions = _session.BuildRegionViews(), overlayOpacity = _overlayOpacity }); }
                 await PreloadAdjacentImagesAsync();
@@ -356,7 +358,14 @@ public partial class Editor : ComponentBase, IAsyncDisposable
             var url = ResolveImageUrl(_session.Config, _project.Tasks[index]);
             if (!string.IsNullOrWhiteSpace(url)) { urls.Add(url); }
         }
-        if (urls.Count > 0) { await _module.InvokeVoidAsync("preloadImages", urls); }
+        if (urls.Count == 0) { return; }
+        // 邻图预读只是加速手段，失败时保留已经解码的当前图和画布状态。
+        try { await _module.InvokeVoidAsync("preloadImages", urls); }
+        catch (JSDisconnectedException) { }
+        catch (Exception error) when (error is JSException or OperationCanceledException)
+        {
+            Logger.LogDebug(error, "跳过相邻标注图片预读");
+        }
     }
 
     private async Task NavigateTaskAsync(int delta)
@@ -563,7 +572,6 @@ public partial class Editor : ComponentBase, IAsyncDisposable
         _audioRows.Add(row);
         _selectedAudioId = row.Id;
         _saveTimer?.Change(TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
-        StateHasChanged();
     }
 
     private void OnTranscriptionChanged(Microsoft.AspNetCore.Components.ChangeEventArgs args)
@@ -578,7 +586,6 @@ public partial class Editor : ComponentBase, IAsyncDisposable
         }
         existing.Value!["text"] = new System.Text.Json.Nodes.JsonArray(_audioTranscription);
         _saveTimer?.Change(TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
-        StateHasChanged();
     }
 
     private string AudioSegmentLabel(ResultRow row) => row.Value?["labels"]?.AsArray()?.FirstOrDefault()?.GetValue<string>() ?? string.Empty;
@@ -760,15 +767,36 @@ public partial class Editor : ComponentBase, IAsyncDisposable
     }
 
     // ── 界面命令 ──
-    private async Task SetToolAsync(string tool)
+    /// <summary>同步当前画布命令。断线或换图时丢弃过期响应，绘制失败保留已编辑的数据并提示重试。</summary>
+    private async Task<bool> TryCanvasCommandAsync(string command, object payload)
     {
-        if (_samBusy) { OnSamBusy(); return; }
-        ResetSam();
-        _polygonEditMode = "reshape";
-        _activeTool = (tool is "rect" or "polygon" or "keypoint" or "ellipse" or "brush" or "pan" or "select")
+        var session = _session;
+        if (_module is null || session is null) { return false; }
+        try
+        {
+            await _module.InvokeVoidAsync(command, CanvasId, payload);
+            return ReferenceEquals(session, _session);
+        }
+        catch (JSDisconnectedException) { return false; }
+        catch (Exception error) when (error is JSException or OperationCanceledException)
+        {
+            Logger.LogWarning(error, "标注画布命令 {Command} 未完成", command);
+            if (ReferenceEquals(session, _session)) { Toast.ShowError(Language.Translate("AnnotationDrawFailed")); }
+            return false;
+        }
+    }
+
+    private async Task<bool> SetToolAsync(string tool)
+    {
+        if (_samBusy) { OnSamBusy(); return false; }
+        var nextTool = (tool is "rect" or "polygon" or "keypoint" or "ellipse" or "brush" or "pan" or "select")
             && (tool is "pan" or "select" || (_session?.CanDraw(ToolKindMap[tool]) == true)) ? tool : "select";
-        if (_module is not null) { await _module.InvokeVoidAsync("setMode", CanvasId, _activeTool); }
+        if (_module is not null && !await TryCanvasCommandAsync("setMode", nextTool)) { return false; }
+        ResetSam();
+        _activeTool = nextTool;
+        _polygonEditMode = "reshape";
         await RefreshAndSyncAsync();
+        return true;
     }
 
     private Task SelectToolAsync() => SetToolAsync("select");
@@ -777,9 +805,8 @@ public partial class Editor : ComponentBase, IAsyncDisposable
     private string _polygonEditMode = "reshape";
     private async Task SetPolygonEditModeAsync(string mode)
     {
-        await SetToolAsync("select");
-        _polygonEditMode = mode;
-        if (_module is not null) { await _module.InvokeVoidAsync("setPolygonEditMode", CanvasId, mode); }
+        if (!await SetToolAsync("select")) { return; }
+        if (await TryCanvasCommandAsync("setPolygonEditMode", mode)) { _polygonEditMode = mode; }
     }
     private Task KeyPointToolAsync() => SetToolAsync("keypoint");
     private Task EllipseToolAsync() => SetToolAsync("ellipse");
@@ -809,10 +836,7 @@ public partial class Editor : ComponentBase, IAsyncDisposable
         OnOverlayOpacityChange(args);
     }
 
-    private async Task ViewportAsync(string action)
-    {
-        if (_module is not null) { await _module.InvokeVoidAsync("viewportAction", CanvasId, action); }
-    }
+    private Task ViewportAsync(string action) => TryCanvasCommandAsync("viewportAction", action);
 
     private void SetActiveLabel(int index)
     {
@@ -986,7 +1010,7 @@ public partial class Editor : ComponentBase, IAsyncDisposable
     {
         if (_module is not null && _session is not null && !_textMode && !_audioMode)
         {
-            await _module.InvokeVoidAsync("pushState", CanvasId, new { regions = _session.BuildRegionViews(), overlayOpacity = _overlayOpacity, samEnabled = _samEnabled, samBusy = _samBusy, samPreview = SamCanvasPreview });
+            await TryCanvasCommandAsync("pushState", new { regions = _session.BuildRegionViews(), overlayOpacity = _overlayOpacity, samEnabled = _samEnabled, samBusy = _samBusy, samPreview = SamCanvasPreview });
         }
         await InvokeAsync(StateHasChanged);
     }

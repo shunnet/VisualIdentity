@@ -14,7 +14,7 @@
 @inject FfmpegInstaller Ffmpeg
 @inject IJSRuntime Js
 @inject ILogger<Validation> Logger
-@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject CurrentUserContext CurrentUser
 
 <AppPageTitle ResourceKey="Validation" />
 
@@ -523,8 +523,7 @@
     Language.LanguageChanged += OnLanguageChanged;
     Uploads.Changed += OnUploadChanged;
     Ffmpeg.Changed += OnFfmpegChanged;
-    var authenticationState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-    _userName = authenticationState.User.Identity?.Name ?? "";
+    _userName = await CurrentUser.GetRequiredUserNameAsync();
     _statusRefreshTask = RefreshVideoStatusesAsync(_lifetimeCts.Token);
     await Reload();
     var selectedIndex = State.GetSelectedModel(_userName) ?? (int.TryParse(Preferences.Read<string>(_userName, "yolo:selected"), out var persistedIndex) ? persistedIndex : (int?)null);
@@ -829,7 +828,6 @@
       if (!_lifetimeCts.IsCancellationRequested)
       {
         AddLog("IdentificationTotalTime", new object[] { stopwatch.ElapsedMilliseconds });
-        StateHasChanged();
       }
     }
   }

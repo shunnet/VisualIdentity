@@ -75,7 +75,7 @@ public sealed class YoloBoundaryRoundTripTests
             await ZipHelper.WriteAsync(export.Files, output, TestContext.Current.CancellationToken);
             output.Position = 0;
             using var archive = new ZipArchive(output, ZipArchiveMode.Read);
-            var box = Assert.Single(Assert.Single(YoloWithImagesImporter.Inspect(archive).Images).Boxes);
+            var box = Assert.Single(Assert.Single(YoloWithImagesImporter.Inspect(archive, TestContext.Current.CancellationToken).Images).Boxes);
             Assert.True(box.Width > 0);
             Assert.InRange(box.XCenter - box.Width / 2, 0, 1);
         }

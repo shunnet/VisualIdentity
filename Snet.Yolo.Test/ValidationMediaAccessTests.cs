@@ -27,6 +27,7 @@ public sealed class ValidationMediaAccessTests(ValidationMediaAccessTests.TasksF
     [InlineData("anomalib-validation", true)]
     public async Task UploadedImage_AuthenticatedOwnerReceivesDecodableImage(string scope, bool preview)
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
         await SignInAsync(client);
         var fileName = "media-test-" + Guid.NewGuid().ToString("N") + ".png";
@@ -39,15 +40,15 @@ public sealed class ValidationMediaAccessTests(ValidationMediaAccessTests.TasksF
             {
                 bitmap.Erase(SKColors.CornflowerBlue);
                 using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-                await File.WriteAllBytesAsync(path, encoded.ToArray());
+                await File.WriteAllBytesAsync(path, encoded.ToArray(), testToken);
             }
 
             var url = preview ? $"/images/preview?scope={scope}&name={fileName}" : $"/uploads/{factory.Username}/{scope}/{fileName}";
-            using var response = await client.GetAsync(url);
+            using var response = await client.GetAsync(url, testToken);
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(preview ? "image/jpeg" : "image/png", response.Content.Headers.ContentType?.MediaType);
-            using var decoded = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+            using var decoded = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync(testToken));
             Assert.NotNull(decoded);
             Assert.Equal(32, decoded.Width);
             Assert.Equal(24, decoded.Height);
@@ -71,7 +72,7 @@ public sealed class ValidationMediaAccessTests(ValidationMediaAccessTests.TasksF
     {
         using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
 
-        using var response = await client.GetAsync(url);
+        using var response = await client.GetAsync(url, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.StartsWith("http://localhost/login", response.Headers.Location?.ToString(), StringComparison.Ordinal);
@@ -139,7 +140,7 @@ public sealed class ValidationMediaAccessTests(ValidationMediaAccessTests.TasksF
         catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
 
         Assert.True(closed, "登录已过期，但 Blazor 连接仍保留旧登录状态，后续图片请求会跳转到登录 HTML。");
-        using var expiredRequest = await client.GetAsync($"/uploads/{factory.Username}/validation/media.png");
+        using var expiredRequest = await client.GetAsync($"/uploads/{factory.Username}/validation/media.png", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Redirect, expiredRequest.StatusCode);
     }
 

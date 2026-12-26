@@ -54,11 +54,12 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
         }
         finally
         {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
             await transfers.CancelAsync(job);
             await WaitForAsync(() => job.State is not ("uploading" or "processing"));
             File.Delete(part); // 只移除本测试主动锁住、按设计留下的文件。
             transfers.Clear(factory.Username, job.Intent.ScopeKey);
-            await workspace.DeleteProjectAsync(project.Id);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
         }
     }
 
@@ -99,7 +100,13 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             Assert.Empty(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "transfers", "uploads", job.Id), "*.part"));
             restored.Clear(factory.Username, job.Intent.ScopeKey);
         }
-        finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>服务恢复和在线追加均不得将缺失的暂存前缀补零。已完整接收的其他文件不必重传。</summary>
@@ -142,9 +149,10 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
         }
         finally
         {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
             await transfers.CancelAsync(job);
             transfers.Clear(factory.Username, job.Intent.ScopeKey);
-            await workspace.DeleteProjectAsync(project.Id);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
         }
     }
 
@@ -187,9 +195,15 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             Assert.Equal("cancelled", job.State);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfers.AppendAsync(job, 0, 5, new MemoryStream(new byte[5]), TestContext.Current.CancellationToken));
             Assert.Empty(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "transfers", "uploads", job.Id), "*.part"));
-            Assert.Empty((await workspace.GetProjectAsync(project.Id))!.Tasks);
+            Assert.Empty((await workspace.GetProjectAsync(project.Id, TestContext.Current.CancellationToken))!.Tasks);
         }
-        finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>顶部取消也必须打断尚未读完的慢分块，不能等待请求拿着的互斥锁。</summary>
@@ -209,7 +223,14 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             Assert.Equal("cancelled", job.State);
             Assert.Empty(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "transfers", "uploads", job.Id), "*.part"));
         }
-        finally { await pipe.Writer.CompleteAsync(); await pipe.Reader.CompleteAsync(); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await pipe.Writer.CompleteAsync();
+            await pipe.Reader.CompleteAsync();
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>原来属于页面的品牌和模型包，以及常驻 ONNX/联合图片，都由后台作用域完成。</summary>
@@ -318,7 +339,13 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             await Assert.ThrowsAsync<InvalidDataException>(() => transfers.SetSourcePhaseAsync(job, "completed", TestContext.Current.CancellationToken));
             Assert.Equal("awaiting-source", job.SourcePhase);
         }
-        finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>真实 HTTP 来源阶段和恢复校验继续要求防伪和所有权。</summary>
@@ -346,7 +373,13 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             using var missing = await client.PostAsync("/api/transfers/uploads/missing/0/verify", new ByteArrayContent([]), TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         }
-        finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>等待恢复校验内容时，取消仍能立即关闭流并清理分块。</summary>
@@ -366,7 +399,14 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verify);
             Assert.Equal("cancelled", job.State);
         }
-        finally { await pipe.Writer.CompleteAsync(); await pipe.Reader.CompleteAsync(); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await pipe.Writer.CompleteAsync();
+            await pipe.Reader.CompleteAsync();
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>页面取消同时通知浏览器终止来源缓存；即使浏览器电路断开，服务端也必须取消。</summary>
@@ -394,7 +434,13 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             await WaitForAsync(() => job.State == "cancelled");
             Assert.Empty(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "transfers", "uploads", job.Id), "*.part"));
         }
-        finally { await transfers.CancelAsync(job); transfers.Clear(factory.Username, job.Intent.ScopeKey); await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await transfers.CancelAsync(job);
+            transfers.Clear(factory.Username, job.Intent.ScopeKey);
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>刷新前后的同一下载请求返回同一产物；Range 与 If-Range 保持稳定且隔离所有者。</summary>
@@ -433,9 +479,13 @@ public sealed class PersistentTransferTests(ValidationMediaAccessTests.TasksFact
             beyond.Headers.Range = new(bytes.Length + 1, null);
             using var unsatisfiable = await client.SendAsync(beyond, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
-            Assert.NotNull(await workspace.GetProjectAsync(project.Id));
+            Assert.NotNull(await workspace.GetProjectAsync(project.Id, TestContext.Current.CancellationToken));
         }
-        finally { await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>构造可信测试身份，不能由浏览器请求体指定。</summary>

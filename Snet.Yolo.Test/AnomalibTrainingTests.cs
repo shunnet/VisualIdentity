@@ -160,12 +160,14 @@ public sealed class AnomalibTrainingTests
 
     /// <summary>三个正式模型及旧 PatchCore 类型都必须映射到明确的 Python 模型名。</summary>
     [Theory]
-    [InlineData(AnomalibModelKind.Padim, "padim", false)]
-    [InlineData(AnomalibModelKind.EfficientAdSmall, "efficient_ad_small", false)]
-    [InlineData(AnomalibModelKind.PatchCore, "patchcore", false)]
-    [InlineData(AnomalibModelKind.PatchcoreExperimental, "patchcore", false)]
-    public void ModelDescriptor_MapsSupportedModels(AnomalibModelKind kind, string pythonName, bool experimental)
+    [InlineData(nameof(AnomalibModelKind.Padim), "padim", false)]
+    [InlineData(nameof(AnomalibModelKind.EfficientAdSmall), "efficient_ad_small", false)]
+    [InlineData(nameof(AnomalibModelKind.PatchCore), "patchcore", false)]
+    [InlineData(nameof(AnomalibModelKind.PatchcoreExperimental), "patchcore", false)]
+    public void ModelDescriptor_MapsSupportedModels(string storedName, string pythonName, bool experimental)
     {
+        // 新旧 PatchCore 名称具有相同的枚举值，必须从存储名称开始验证两条兼容路径。
+        Assert.True(Enum.TryParse<AnomalibModelKind>(storedName, out var kind));
         var descriptor = AnomalibModelCatalog.Get(kind);
 
         Assert.Equal(pythonName, descriptor.PythonName);

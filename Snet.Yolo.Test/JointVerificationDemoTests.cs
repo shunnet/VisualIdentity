@@ -23,24 +23,25 @@ public sealed class JointVerificationDemoTests
     [Fact]
     public async Task Configuration_ResolvesPathsRelativeToConfig_NotWorkingDirectory()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "joint-demo-config-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            await File.WriteAllBytesAsync(Path.Combine(root, "image.png"), [1]);
-            await File.WriteAllBytesAsync(Path.Combine(root, "yolo.onnx"), [1]);
+            await File.WriteAllBytesAsync(Path.Combine(root, "image.png"), [1], testToken);
+            await File.WriteAllBytesAsync(Path.Combine(root, "yolo.onnx"), [1], testToken);
             var path = Path.Combine(root, "demo.json");
             await File.WriteAllTextAsync(path, """
                 { "ImagePath": "image.png", "Mode": "YoloOnly", "Yolo": { "OnnxPath": "yolo.onnx", "Confidence": 0.7 }, "IncludeHeatmap": false }
-                """);
-            var options = await DemoOptions.LoadAsync(path);
+                """, testToken);
+            var options = await DemoOptions.LoadAsync(path, testToken);
             Assert.Equal(Path.Combine(root, "image.png"), options.ImagePath);
             Assert.Equal(Path.Combine(root, "yolo.onnx"), options.Yolo.OnnxPath);
             Assert.Equal(0.7, options.Yolo.Confidence);
             Assert.False(options.IncludeHeatmap);
             Assert.Equal(JointValidationMode.YoloOnly, options.Mode);
-            await File.WriteAllTextAsync(path, """{ "Anomalib": null }""");
-            await Assert.ThrowsAsync<InvalidDataException>(() => DemoOptions.LoadAsync(path));
+            await File.WriteAllTextAsync(path, """{ "Anomalib": null }""", testToken);
+            await Assert.ThrowsAsync<InvalidDataException>(() => DemoOptions.LoadAsync(path, testToken));
         }
         finally { TestFileCleanup.DeleteDirectory(root); }
     }
@@ -49,6 +50,7 @@ public sealed class JointVerificationDemoTests
     [Fact]
     public async Task Engine_ReusesNativeAnomalibSession_AndWritesDecodableResults()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "joint-demo-native-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string? saved = null;
@@ -59,7 +61,7 @@ public sealed class JointVerificationDemoTests
             var modelPath = Path.Combine(root, "model.onnx");
             var manifestPath = Path.Combine(root, "model.manifest.json");
             var imagePath = Path.Combine(root, "image.png");
-            await File.WriteAllBytesAsync(modelPath, bytes);
+            await File.WriteAllBytesAsync(modelPath, bytes, testToken);
             await File.WriteAllTextAsync(manifestPath, AnomalibManifestSerializer.Serialize(new AnomalibModelManifest
             {
                 SchemaVersion = "1.0",
@@ -81,12 +83,12 @@ public sealed class JointVerificationDemoTests
                 },
                 Outputs = new() { PredictionScore = "pred_score", PredictionLabel = "pred_label", AnomalyMap = "anomaly_map", PredictionMask = "pred_mask" },
                 PostProcessing = new() { Threshold = 0.5f, ThresholdSource = AnomalibThresholdSource.Manual },
-            }));
+            }), testToken);
             using (var image = new SKBitmap(32, 32))
             {
                 image.Erase(SKColors.Black);
                 using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-                await File.WriteAllBytesAsync(imagePath, data.ToArray());
+                await File.WriteAllBytesAsync(imagePath, data.ToArray(), testToken);
             }
             // 默认是仅 Anomalib 的便携测试；显式提供模型时补跑完整联合 CPU 链路。
             var yoloPath = Environment.GetEnvironmentVariable("SNET_DEMO_TEST_YOLO");
@@ -99,8 +101,8 @@ public sealed class JointVerificationDemoTests
             };
             await using var engine = new JointVerificationEngine(options);
             var stages = new List<JointValidationStage>();
-            var first = await engine.IdentifyAsync(imagePath, stages.Add);
-            var second = await engine.IdentifyAsync(imagePath);
+            var first = await engine.IdentifyAsync(imagePath, stages.Add, token: testToken);
+            var second = await engine.IdentifyAsync(imagePath, token: testToken);
             Assert.True(first.Anomalib!.Result.IsAnomalous);
             Assert.Equal(first.Anomalib.Result.ImageScore, second.Anomalib!.Result.ImageScore);
             Assert.NotEmpty(first.Matches.Regions);
@@ -108,13 +110,13 @@ public sealed class JointVerificationDemoTests
             Assert.Contains(JointValidationStage.AnomalibCompleted, stages);
             if (yoloPath is not null) { Assert.Contains(JointValidationStage.YoloCompleted, stages); }
             using var writer = new ResultWriter();
-            saved = await writer.SaveAsync(imagePath, second, 123);
+            saved = await writer.SaveAsync(imagePath, second, 123, testToken);
             Assert.StartsWith(Path.Combine(AppContext.BaseDirectory, "result") + Path.DirectorySeparatorChar, saved);
             using var annotated = SKBitmap.Decode(Path.Combine(saved, "annotated.png"));
             using var heatmap = SKBitmap.Decode(Path.Combine(saved, "heatmap.png"));
             Assert.Equal(32, annotated.Width);
             Assert.Equal(4, heatmap.Width);
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(saved, "result.json")));
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(saved, "result.json"), testToken));
             Assert.Equal(123, json.RootElement.GetProperty("TotalMilliseconds").GetInt64());
             Assert.Equal(options.Mode.ToString(), json.RootElement.GetProperty("Mode").GetString());
             using var cancelled = new CancellationTokenSource();
@@ -125,7 +127,7 @@ public sealed class JointVerificationDemoTests
             Assert.Equal(directoriesBeforeCancel, Directory.GetDirectories(resultRoot).Order().ToArray());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.IdentifyAsync(imagePath, token: cancelled.Token));
             await engine.DisposeAsync();
-            await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.IdentifyAsync(imagePath));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.IdentifyAsync(imagePath, token: testToken));
         }
         finally
         {

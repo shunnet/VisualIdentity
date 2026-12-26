@@ -135,7 +135,7 @@ public sealed class FfmpegInstallerTests
             var settings = Path.Combine(root, "media-tools.json");
             var runner = new FakeRunner(true);
             using var installer = CreateInstaller(root, settings, new FakeDownloader(), runner, role: "User");
-            var result = await installer.ApplyManualPathAsync(root);
+            var result = await installer.ApplyManualPathAsync(root, TestContext.Current.CancellationToken);
             Assert.False(result.Ok); Assert.Empty(runner.Commands); Assert.False(File.Exists(settings));
         }
         finally { TestFileCleanup.DeleteDirectory(root); }
@@ -156,7 +156,7 @@ public sealed class FfmpegInstallerTests
             MediaToolResolverTests.WriteFakeTools(root);
             var settings = Path.Combine(root, "media-tools.json");
             using var installer = CreateInstaller(root, settings, new FakeDownloader(), new FakeRunner(true, versionFails: true));
-            Assert.False((await installer.ApplyManualPathAsync(root)).Ok);
+            Assert.False((await installer.ApplyManualPathAsync(root, TestContext.Current.CancellationToken)).Ok);
             Assert.False(File.Exists(settings));
             Assert.Equal(FfmpegInstallPhase.Failed, installer.State.Phase);
         }
@@ -202,7 +202,7 @@ public sealed class FfmpegInstallerTests
             var phases = new List<FfmpegInstallPhase>();
             installer.Changed += () => phases.Add(installer.State.Phase);
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(FfmpegInstallPhase.Completed, installer.State.Phase);
             Assert.Equal(1, downloader.Calls);
@@ -233,7 +233,7 @@ public sealed class FfmpegInstallerTests
         {
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(failWith: true), new FakeRunner(succeed: true));
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(FfmpegInstallPhase.Failed, installer.State.Phase);
             Assert.Contains("下载失败", installer.State.Error!, StringComparison.Ordinal);
@@ -255,7 +255,7 @@ public sealed class FfmpegInstallerTests
             MediaToolResolverTests.WriteFakeTools(tools);
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), new FakeRunner(succeed: true));
 
-            var (ok, error) = await installer.ApplyManualPathAsync(tools);
+            var (ok, error) = await installer.ApplyManualPathAsync(tools, TestContext.Current.CancellationToken);
 
             Assert.True(ok, error);
             Assert.True(installer.IsAvailable);
@@ -276,7 +276,7 @@ public sealed class FfmpegInstallerTests
         {
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), new FakeRunner(succeed: true));
 
-            var (ok, error) = await installer.ApplyManualPathAsync(Path.Combine(root, "不存在"));
+            var (ok, error) = await installer.ApplyManualPathAsync(Path.Combine(root, "不存在"), TestContext.Current.CancellationToken);
 
             Assert.False(ok);
             Assert.False(string.IsNullOrWhiteSpace(error));
@@ -299,7 +299,7 @@ public sealed class FfmpegInstallerTests
             var runner = new FakeRunner(succeed: true, installDirectory: installed);
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), runner);
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(FfmpegInstallPhase.Completed, installer.State.Phase);
             Assert.Contains(runner.Commands, command => command.Contains("apt-get") && command.Contains("install") && command.Contains("ffmpeg"));
@@ -327,7 +327,7 @@ public sealed class FfmpegInstallerTests
         {
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), new FakeRunner(succeed: false));
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(FfmpegInstallPhase.Failed, installer.State.Phase);
             Assert.Contains("apt-get", installer.State.Error!, StringComparison.Ordinal);
@@ -353,7 +353,7 @@ public sealed class FfmpegInstallerTests
             var downloader = new FakeDownloader();
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), settingsPath, downloader, new FakeRunner(succeed: true));
 
-            await installer.EnsureAsync();
+            await installer.EnsureAsync(TestContext.Current.CancellationToken);
 
             Assert.True(installer.IsAvailable);
             Assert.False(installer.NeedsUserChoice);
@@ -376,7 +376,7 @@ public sealed class FfmpegInstallerTests
             var runner = new FakeRunner(succeed: true, installDirectory: Path.Combine(root, "bin"));
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), runner, new FakeFonts(hasFont: true));
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             Assert.DoesNotContain(runner.Commands, command => command.Contains("fonts-", StringComparison.Ordinal));
             Assert.Contains(installer.State.LogTail, line => line.Contains("中文字体已就绪", StringComparison.Ordinal));
@@ -397,7 +397,7 @@ public sealed class FfmpegInstallerTests
             var runner = new FakeRunner(succeed: true, installDirectory: Path.Combine(root, "bin"));
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(), runner, fonts);
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
 
             if (OperatingSystem.IsWindows())
             {
@@ -452,21 +452,28 @@ public sealed class FfmpegInstallerTests
     [Fact]
     public async Task Cancel_InterruptsRunningInstall_AndLeavesNoErrorBanner()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = MediaToolResolverTests.NewDirectory();
         try
         {
             var downloader = new BlockingDownloader();
             var runner = new BlockingRunner();
-            var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), downloader, runner);
+            using var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), downloader, runner);
 
-            var running = installer.StartAsync();
-            var started = await Task.WhenAny(
-                OperatingSystem.IsWindows() ? downloader.Started.Task : runner.Started.Task,
-                Task.Delay(TimeSpan.FromSeconds(10)));
-            Assert.NotSame(started, running);   // 确认已经进入安装阶段（而不是立刻失败）
-
-            installer.Cancel();
-            await running.WaitAsync(TimeSpan.FromSeconds(10));
+            var running = installer.StartAsync(testToken);
+            try
+            {
+                // 只有真正进入下载或安装命令，取消断言才有意义。超时不能当作已启动。
+                var started = OperatingSystem.IsWindows() ? downloader.Started.Task : runner.Started.Task;
+                await started.WaitAsync(TimeSpan.FromSeconds(10), testToken);
+                Assert.False(running.IsCompleted);
+            }
+            finally
+            {
+                installer.Cancel();
+                using var cleanupTimeout = TestCleanup.CreateTimeout();
+                await running.WaitAsync(cleanupTimeout.Token);
+            }
 
             Assert.Equal(FfmpegInstallPhase.Cancelled, installer.State.Phase);
             Assert.False(installer.State.IsVisible);      // 取消不是错误：横幅不再显示
@@ -487,7 +494,7 @@ public sealed class FfmpegInstallerTests
             // Windows 走下载失败、其它平台走包管理器失败，两边都会进入 Failed
             var installer = CreateInstaller(Path.Combine(root, "tools", "ffmpeg"), Path.Combine(root, "media-tools.json"), new FakeDownloader(failWith: true), new FakeRunner(succeed: false));
 
-            await installer.StartAsync();
+            await installer.StartAsync(TestContext.Current.CancellationToken);
             Assert.True(installer.State.IsVisible);
 
             installer.Dismiss();

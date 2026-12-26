@@ -69,22 +69,24 @@ public sealed class SamVersionTests
     [Fact]
     public async Task FirstDownload_PinsHeadAndRestartDoesNotAutoUpdate()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture();
         // 程序根目录已存在也必须检查首次下载，不以目录存在代替安装完成。
         Directory.CreateDirectory(Path.Combine(f.Root, "sam"));
-        var store = f.Store(); await store.EnsureReadyAsync();
+        var store = f.Store(); await store.EnsureReadyAsync(cancellationToken: testToken);
         Assert.Equal(f.Head, store.GetInstalled(SamModelKind.MobileSam).Definition.Revision);
         Assert.Contains(f.Requests, p => p.Contains("/resolve/" + f.Head, StringComparison.Ordinal));
         f.Requests.Clear(); f.Unknown = true;
-        var restarted = f.Store(); await restarted.EnsureReadyAsync();
+        var restarted = f.Store(); await restarted.EnsureReadyAsync(cancellationToken: testToken);
         Assert.Empty(f.Requests); Assert.Equal(f.Head, restarted.GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
     }
 
     [Fact]
     public async Task Update_IsValidatedBeforeCommitAndCanRollbackAfterRestart()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync(); var store = f.Store();
-        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam);
+        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam, testToken);
         Assert.True(status.CanUpdate); Assert.Equal(f.Old.Revision, status.InstalledRevision);
         Assert.Single(f.Requests); Assert.DoesNotContain(f.Requests, p => p.Contains("/resolve/", StringComparison.Ordinal));
         await store.UpdateAsync(SamModelKind.MobileSam, (candidate, token) =>
@@ -92,13 +94,13 @@ public sealed class SamVersionTests
             Assert.Equal(f.Old.Revision, store.GetInstalled(SamModelKind.MobileSam).Definition.Revision);
             Assert.Equal(f.NewBytes, File.ReadAllBytes(Path.Combine(candidate.Directory, candidate.Definition.Encoder)));
             Assert.Contains(".versions", candidate.Directory); return Task.CompletedTask;
-        });
+        }, cancellationToken: testToken);
         Assert.Equal(f.OldBytes, File.ReadAllBytes(Path.Combine(f.Root, "sam", f.Old.Encoder)));
         var restarted = f.Store(); Assert.True(restarted.GetVersionStatus(SamModelKind.MobileSam).CanRollback);
-        await restarted.RollbackAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask);
+        await restarted.RollbackAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask, testToken);
         Assert.Equal(f.Old.Revision, f.Store().GetInstalled(SamModelKind.MobileSam).Definition.Revision);
         Assert.True(f.Store().GetVersionStatus(SamModelKind.MobileSam).CanUpdate);
-        await restarted.RollbackAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask);
+        await restarted.RollbackAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask, testToken);
         Assert.Equal(f.Head, f.Store().GetInstalled(SamModelKind.MobileSam).Definition.Revision);
     }
 
@@ -107,8 +109,9 @@ public sealed class SamVersionTests
     [InlineData(true)]
     public async Task FailedOrCancelledValidation_PreservesPointerAndOldFiles(bool cancel)
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync(); var store = f.Store();
-        var pointer = Path.Combine(f.Root, "sam", "active-model.json"); var before = await File.ReadAllTextAsync(pointer);
+        var pointer = Path.Combine(f.Root, "sam", "active-model.json"); var before = await File.ReadAllTextAsync(pointer, testToken);
         using var cts = new CancellationTokenSource();
         var update = store.UpdateAsync(SamModelKind.MobileSam, (_, _) =>
         {
@@ -117,18 +120,19 @@ public sealed class SamVersionTests
         }, cancellationToken: cts.Token);
         if (cancel) { await Assert.ThrowsAnyAsync<OperationCanceledException>(() => update); }
         else { await Assert.ThrowsAsync<InvalidDataException>(() => update); }
-        Assert.Equal(before, await File.ReadAllTextAsync(pointer));
+        Assert.Equal(before, await File.ReadAllTextAsync(pointer, testToken));
         Assert.Equal(f.Old.Revision, f.Store().GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
-        Assert.Equal(f.OldBytes, await File.ReadAllBytesAsync(store.GetEncoderPath(SamModelKind.MobileSam)));
+        Assert.Equal(f.OldBytes, await File.ReadAllBytesAsync(store.GetEncoderPath(SamModelKind.MobileSam), testToken));
     }
 
     [Fact]
     public async Task UnverifiedUpstream_IsNotDownloadedAndUsesApprovedFallback()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture { Unknown = true }; var store = f.Store();
-        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam);
+        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam, testToken);
         Assert.True(status.UnverifiedUpstream); Assert.False(status.CanUpdate); Assert.False(Directory.Exists(store.DirectoryPath));
-        await store.EnsureReadyAsync();
+        await store.EnsureReadyAsync(cancellationToken: testToken);
         Assert.Equal(f.New.Revision, store.GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
         Assert.DoesNotContain(f.Requests, p => p.Contains("/resolve/" + f.Head, StringComparison.Ordinal));
     }
@@ -137,7 +141,7 @@ public sealed class SamVersionTests
     public async Task CorruptDownload_NeverPublishesNewPointer()
     {
         using var f = new Fixture(); await f.SeedAsync(); f.Corrupt = true; var validated = false;
-        await Assert.ThrowsAsync<InvalidDataException>(() => f.Store().UpdateAsync(SamModelKind.MobileSam, (_, _) => { validated = true; return Task.CompletedTask; }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Store().UpdateAsync(SamModelKind.MobileSam, (_, _) => { validated = true; return Task.CompletedTask; }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(validated); Assert.Equal(f.Old.Revision, f.Store().GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
         Assert.Empty(Directory.GetFiles(Path.Combine(f.Root, "sam"), "*.partial", SearchOption.AllDirectories));
     }
@@ -145,36 +149,40 @@ public sealed class SamVersionTests
     [Fact]
     public async Task ConcurrentUpdates_ValidateOnceAndKeepPreviousVersion()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync(); var store = f.Store(); var count = 0;
         Task Validate(SamInstalledModel installed, CancellationToken token) { Interlocked.Increment(ref count); return Task.CompletedTask; }
-        await Task.WhenAll(store.UpdateAsync(SamModelKind.MobileSam, Validate), store.UpdateAsync(SamModelKind.MobileSam, Validate));
+        await Task.WhenAll(store.UpdateAsync(SamModelKind.MobileSam, Validate, cancellationToken: testToken), store.UpdateAsync(SamModelKind.MobileSam, Validate, cancellationToken: testToken));
         Assert.Equal(1, count); Assert.True(store.GetVersionStatus(SamModelKind.MobileSam).CanRollback);
     }
 
     [Fact]
     public async Task OfflineCheck_PreservesInstalledVersionAndReportsFailure()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync(); f.Offline = true;
-        var status = await f.Store().CheckForUpdatesAsync(SamModelKind.MobileSam);
+        var status = await f.Store().CheckForUpdatesAsync(SamModelKind.MobileSam, testToken);
         Assert.True(status.CheckFailed); Assert.Equal(f.Old.Revision, status.InstalledRevision);
-        await f.Store().EnsureReadyAsync(); Assert.Single(f.Requests);
+        await f.Store().EnsureReadyAsync(cancellationToken: testToken); Assert.Single(f.Requests);
     }
 
     [Fact]
     public async Task TamperedVersionRecord_IsRejectedBeforeNetworkOrFileAccess()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync();
         var pointer = Path.Combine(f.Root, "sam", "active-model.json");
-        var json = await File.ReadAllTextAsync(pointer); await File.WriteAllTextAsync(pointer, json.Replace("owner/test", "attacker/test", StringComparison.Ordinal));
+        var json = await File.ReadAllTextAsync(pointer, testToken); await File.WriteAllTextAsync(pointer, json.Replace("owner/test", "attacker/test", StringComparison.Ordinal), testToken);
         Assert.Throws<InvalidDataException>(() => f.Store().GetInstalled(SamModelKind.MobileSam)); Assert.Empty(f.Requests);
     }
 
     [Fact]
     public async Task FailedRollback_LeavesCurrentVersionActive()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture(); await f.SeedAsync(); var store = f.Store();
-        await store.UpdateAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask);
-        await Assert.ThrowsAsync<InvalidDataException>(() => store.RollbackAsync(SamModelKind.MobileSam, (_, _) => throw new InvalidDataException("failed")));
+        await store.UpdateAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask, cancellationToken: testToken);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.RollbackAsync(SamModelKind.MobileSam, (_, _) => throw new InvalidDataException("failed"), testToken));
         Assert.Equal(f.Head, f.Store().GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
     }
 
@@ -182,7 +190,7 @@ public sealed class SamVersionTests
     public async Task FirstDownload_MetadataUnavailableUsesPinnedApprovedVersion()
     {
         using var f = new Fixture { MetadataOffline = true }; var store = f.Store();
-        await store.EnsureReadyAsync();
+        await store.EnsureReadyAsync(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(f.New.Revision, store.GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
         Assert.Contains(f.Requests, p => p.Contains("/resolve/" + f.New.Revision, StringComparison.Ordinal));
         Assert.DoesNotContain(f.Requests, p => p.Contains("/resolve/" + f.Head, StringComparison.Ordinal));
@@ -191,10 +199,11 @@ public sealed class SamVersionTests
     [Fact]
     public async Task OlderUpstreamWeights_DoNotReplaceCatalogRecommendation()
     {
+        var testToken = TestContext.Current.CancellationToken;
         using var f = new Fixture { OlderHead = true }; await f.SeedAsync(); var store = f.Store();
-        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam);
+        var status = await store.CheckForUpdatesAsync(SamModelKind.MobileSam, testToken);
         Assert.True(status.CanUpdate); Assert.False(status.UnverifiedUpstream); Assert.Equal(f.New.Revision, status.RecommendedRevision);
-        await store.UpdateAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask);
+        await store.UpdateAsync(SamModelKind.MobileSam, (_, _) => Task.CompletedTask, cancellationToken: testToken);
         Assert.Equal(f.New.Revision, store.GetVersionStatus(SamModelKind.MobileSam).InstalledRevision);
     }
 
@@ -203,6 +212,7 @@ public sealed class SamVersionTests
     [InlineData(SamModelKind.Sam21Tiny)]
     public async Task Runtime_RollbackExecutesBothNetworksAndKeepsOldImageVersion(SamModelKind kind)
     {
+        var testToken = TestContext.Current.CancellationToken;
         // 明确提供本地权重才执行；相同权重的不同提交用于验证版本隔离，不虚构新版效果。
         var source = Environment.GetEnvironmentVariable("SAM_TEST_MODEL_ROOT");
         if (string.IsNullOrWhiteSpace(source)) { return; }
@@ -222,7 +232,7 @@ public sealed class SamVersionTests
             {
                 Active = new { Definition = model, Legacy = true },
                 Previous = new { Definition = previous, Legacy = false }
-            }));
+            }), testToken);
             var imagePath = Path.Combine(root, "image.png");
             using (var bitmap = new SKBitmap(320, 240))
             {
@@ -233,16 +243,16 @@ public sealed class SamVersionTests
             }
             var sessions = 0; var store = new SamModelStore(root);
             using var runtime = new SamOnnxRuntime(store, () => { sessions++; return new SessionOptions(); });
-            var oldImage = await runtime.EncodeAsync(imagePath, kind);
+            var oldImage = await runtime.EncodeAsync(imagePath, kind, testToken);
             Assert.Equal(2, sessions);
-            await runtime.RollbackAsync(kind, null);
+            await runtime.RollbackAsync(kind, null, testToken);
             Assert.Equal(4, sessions); Assert.Equal(previous.Revision, store.GetInstalled(kind).Definition.Revision);
             Assert.Equal(model.Revision, oldImage.Installed!.Definition.Revision);
-            var oldResult = await runtime.SegmentAsync(oldImage, [new(160, 120)]);
+            var oldResult = await runtime.SegmentAsync(oldImage, [new(160, 120)], testToken);
             Assert.Equal(6, sessions); Assert.Equal(255, oldResult.Mask[120 * 320 + 160]);
-            var newImage = await runtime.EncodeAsync(imagePath, kind);
+            var newImage = await runtime.EncodeAsync(imagePath, kind, testToken);
             Assert.Equal(8, sessions); Assert.Equal(previous.Revision, newImage.Installed!.Definition.Revision);
-            var newResult = await runtime.SegmentAsync(newImage, [new(160, 120)]);
+            var newResult = await runtime.SegmentAsync(newImage, [new(160, 120)], testToken);
             Assert.Equal(8, sessions); Assert.Equal(oldResult.Mask, newResult.Mask);
         }
         finally { TestFileCleanup.DeleteDirectory(root); }

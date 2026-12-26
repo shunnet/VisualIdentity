@@ -71,7 +71,11 @@ public sealed class ProjectDatasetDownloadTests(ValidationMediaAccessTests.Tasks
             }
             else { Assert.DoesNotContain(archive.Entries, entry => entry.FullName.StartsWith("images/", StringComparison.Ordinal)); }
         }
-        finally { await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>下载接口不能读取别人的工程，匿名请求仍要求登录，未知格式不会落入任意导出器。</summary>
@@ -92,7 +96,11 @@ public sealed class ProjectDatasetDownloadTests(ValidationMediaAccessTests.Tasks
             using var invalid = await client.GetAsync(Url(project.Id, "invalid-format"), TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         }
-        finally { await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>原图缺失或引用包含编码后的目录跳转时，在 ZIP 开始前拒绝，不能静默少导图片。</summary>
@@ -114,7 +122,11 @@ public sealed class ProjectDatasetDownloadTests(ValidationMediaAccessTests.Tasks
             Assert.Contains(reason, problem!["detail"]!.GetValue<string>());
             Assert.NotEqual("application/zip", response.Content.Headers.ContentType?.MediaType);
         }
-        finally { await workspace.DeleteProjectAsync(project.Id); }
+        finally
+        {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await workspace.DeleteProjectAsync(project.Id, cleanupTimeout.Token);
+        }
     }
 
     /// <summary>使用宿主的真实项目存储；可信身份替身仅用于准备当前测试的独立工程。</summary>

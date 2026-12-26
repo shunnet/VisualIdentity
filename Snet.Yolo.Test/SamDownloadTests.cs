@@ -21,13 +21,14 @@ public sealed class SamDownloadTests
         var store = new SamModelStore(root, SamModels.All, client);
         await store.EnsureFileAsync(Path.Combine(root, "sam3-decoder.onnx_data"),
             $"https://huggingface.co/{model.Repository}/resolve/{model.Revision}/{model.DecoderData}",
-            model.DecoderDataBytes, model.DecoderDataHash!, _ => { }, default);
+            model.DecoderDataBytes, model.DecoderDataHash!, _ => { }, TestContext.Current.CancellationToken);
         Assert.Equal(model.DecoderDataBytes, new FileInfo(Path.Combine(root, "sam3-decoder.onnx_data")).Length);
     }
 
     [Fact]
     public async Task Eof_RetriesAtSavedOffsetAndPublishesOnlyVerifiedFile()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var bytes = Enumerable.Range(0, 10).Select(i => (byte)i).ToArray(); var calls = 0;
         using var fixture = new Fixture(bytes, request =>
         {
@@ -35,14 +36,15 @@ public sealed class SamDownloadTests
             if (++calls == 1) { Assert.Equal(0, start); return Partial(new BrokenStream(bytes, 3, true), 0, 9, 10); }
             Assert.Equal(3, start); return Partial(new MemoryStream(bytes[3..]), 3, 9, 10);
         });
-        await fixture.DownloadAsync();
-        Assert.Equal(2, calls); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path));
+        await fixture.DownloadAsync(token: testToken);
+        Assert.Equal(2, calls); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path, testToken));
         Assert.Empty(Directory.GetFiles(fixture.Root, "*.partial"));
     }
 
     [Fact]
     public async Task Cancellation_RetainsPrefixAndNewStoreResumesWithoutStartingOver()
     {
+        var testToken = TestContext.Current.CancellationToken;
         byte[] bytes = [1, 2, 3, 4, 5, 6]; var calls = 0;
         using var cancellation = new CancellationTokenSource();
         using var fixture = new Fixture(bytes, request =>
@@ -54,20 +56,21 @@ public sealed class SamDownloadTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.DownloadAsync(p => { if (p >= 50) { cancellation.Cancel(); } }, cancellation.Token));
         Assert.False(File.Exists(fixture.Path));
         Assert.Equal(3, new FileInfo(Assert.Single(Directory.GetFiles(fixture.Root, "*.partial"))).Length);
-        await fixture.DownloadAsync(); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path)); Assert.Equal(2, calls);
+        await fixture.DownloadAsync(token: testToken); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path, testToken)); Assert.Equal(2, calls);
     }
 
     [Fact]
     public async Task ServerIgnoringRange_RestartsRatherThanAppendingEntireFile()
     {
+        var testToken = TestContext.Current.CancellationToken;
         byte[] bytes = [1, 2, 3, 4];
         using var fixture = new Fixture(bytes, request =>
         {
             Assert.Equal(2, request.Headers.Range!.Ranges.Single().From);
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         });
-        await File.WriteAllBytesAsync(fixture.PartialPath, bytes[..2]);
-        await fixture.DownloadAsync(); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path));
+        await File.WriteAllBytesAsync(fixture.PartialPath, bytes[..2], testToken);
+        await fixture.DownloadAsync(token: testToken); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path, testToken));
     }
 
     [Fact]
@@ -75,18 +78,19 @@ public sealed class SamDownloadTests
     {
         byte[] bytes = [1, 2, 3, 4];
         using var fixture = new Fixture(bytes, _ => Partial(new MemoryStream(bytes), 1, 4, 5));
-        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync());
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync(token: TestContext.Current.CancellationToken));
         Assert.False(File.Exists(fixture.Path)); Assert.Equal(0, new FileInfo(fixture.PartialPath).Length);
     }
 
     [Fact]
     public async Task InvalidFullResponseLength_DoesNotDestroySavedPrefix()
     {
+        var testToken = TestContext.Current.CancellationToken;
         byte[] bytes = [1, 2, 3, 4];
         using var fixture = new Fixture(bytes, _ => new(HttpStatusCode.OK) { Content = new ByteArrayContent([9]) });
-        await File.WriteAllBytesAsync(fixture.PartialPath, bytes[..2]);
-        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync());
-        Assert.Equal(bytes[..2], await File.ReadAllBytesAsync(fixture.PartialPath)); Assert.False(File.Exists(fixture.Path));
+        await File.WriteAllBytesAsync(fixture.PartialPath, bytes[..2], testToken);
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync(token: testToken));
+        Assert.Equal(bytes[..2], await File.ReadAllBytesAsync(fixture.PartialPath, testToken)); Assert.False(File.Exists(fixture.Path));
     }
 
     [Fact]
@@ -94,13 +98,14 @@ public sealed class SamDownloadTests
     {
         byte[] bytes = [1, 2, 3];
         using var fixture = new Fixture(bytes, _ => new(HttpStatusCode.OK) { Content = new ByteArrayContent([3, 2, 1]) });
-        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync());
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.DownloadAsync(token: TestContext.Current.CancellationToken));
         Assert.False(File.Exists(fixture.Path)); Assert.False(File.Exists(fixture.PartialPath));
     }
 
     [Fact]
     public async Task LargeFile_UsesBoundedRangesAndPreservesExactBytes()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var bytes = new byte[SamModelStore.DownloadSegmentBytes + 5]; bytes[^1] = 42; var calls = 0;
         using var fixture = new Fixture(bytes, request =>
         {
@@ -108,7 +113,7 @@ public sealed class SamDownloadTests
             Assert.InRange(end - start + 1, 1, SamModelStore.DownloadSegmentBytes); calls++;
             return Partial(new MemoryStream(bytes[start..(end + 1)]), start, end, bytes.Length);
         });
-        await fixture.DownloadAsync(); Assert.Equal(2, calls); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path));
+        await fixture.DownloadAsync(token: testToken); Assert.Equal(2, calls); Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Path, testToken));
     }
 
     [Fact]
@@ -116,7 +121,7 @@ public sealed class SamDownloadTests
     {
         var calls = 0;
         using var fixture = new Fixture([1], _ => { calls++; return new(HttpStatusCode.NotFound); });
-        await Assert.ThrowsAsync<HttpRequestException>(() => fixture.DownloadAsync()); Assert.Equal(1, calls);
+        await Assert.ThrowsAsync<HttpRequestException>(() => fixture.DownloadAsync(token: TestContext.Current.CancellationToken)); Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -124,7 +129,7 @@ public sealed class SamDownloadTests
     {
         var calls = 0;
         using var fixture = new Fixture([1, 2, 3], _ => { calls++; throw new HttpRequestException("transport EOF"); });
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => fixture.DownloadAsync());
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => fixture.DownloadAsync(token: TestContext.Current.CancellationToken));
         Assert.Equal(5, calls); Assert.Contains("weights.bin", error.Message); Assert.Contains("下次启用将继续下载", error.Message);
         Assert.False(File.Exists(fixture.Path)); Assert.True(File.Exists(fixture.PartialPath));
     }

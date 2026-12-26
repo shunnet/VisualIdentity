@@ -16,21 +16,23 @@ public sealed class AnomalibProjectTests
     [Fact]
     public async Task AddAsync_DefaultsLegacyProjectToYolo()
     {
+        var testToken = TestContext.Current.CancellationToken;
         await using var projects = new ProjectOperate("anomalib-legacy-" + Guid.NewGuid().ToString("N"));
         var owner = "owner-" + Guid.NewGuid().ToString("N");
         var projectId = "project-" + Guid.NewGuid().ToString("N");
         try
         {
-            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = projectId, name = "legacy" })).Status);
+            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = projectId, name = "legacy" }, testToken)).Status);
 
-            var query = await projects.QueryAsync(owner, projectId);
+            var query = await projects.QueryAsync(owner, projectId, testToken);
 
             Assert.True(query.GetDetails(out List<ProjectData>? rows));
             Assert.Equal(ProjectKind.Yolo, Assert.Single(rows!).kind);
         }
         finally
         {
-            await projects.DeleteAsync(owner, projectId);
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await projects.DeleteAsync(owner, projectId, cleanupTimeout.Token);
         }
     }
 
@@ -38,6 +40,7 @@ public sealed class AnomalibProjectTests
     [Fact]
     public async Task QueryByOwnerAsync_FiltersByOwnerAndProjectKind()
     {
+        var testToken = TestContext.Current.CancellationToken;
         await using var projects = new ProjectOperate("anomalib-filter-" + Guid.NewGuid().ToString("N"));
         var owner = "owner-" + Guid.NewGuid().ToString("N");
         var otherOwner = "other-" + Guid.NewGuid().ToString("N");
@@ -46,11 +49,11 @@ public sealed class AnomalibProjectTests
         var foreignId = "foreign-" + Guid.NewGuid().ToString("N");
         try
         {
-            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = yoloId, name = "yolo", kind = ProjectKind.Yolo })).Status);
-            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = anomalibId, name = "anomalib", kind = ProjectKind.Anomalib })).Status);
-            Assert.True((await projects.AddAsync(new ProjectData { owner = otherOwner, projectId = foreignId, name = "foreign", kind = ProjectKind.Anomalib })).Status);
+            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = yoloId, name = "yolo", kind = ProjectKind.Yolo }, testToken)).Status);
+            Assert.True((await projects.AddAsync(new ProjectData { owner = owner, projectId = anomalibId, name = "anomalib", kind = ProjectKind.Anomalib }, testToken)).Status);
+            Assert.True((await projects.AddAsync(new ProjectData { owner = otherOwner, projectId = foreignId, name = "foreign", kind = ProjectKind.Anomalib }, testToken)).Status);
 
-            var query = await projects.QueryByOwnerAsync(owner, ProjectKind.Anomalib);
+            var query = await projects.QueryByOwnerAsync(owner, ProjectKind.Anomalib, testToken);
 
             Assert.True(query.GetDetails(out List<ProjectData>? rows));
             var row = Assert.Single(rows!);
@@ -60,9 +63,10 @@ public sealed class AnomalibProjectTests
         }
         finally
         {
-            await projects.DeleteAsync(owner, yoloId);
-            await projects.DeleteAsync(owner, anomalibId);
-            await projects.DeleteAsync(otherOwner, foreignId);
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            await projects.DeleteAsync(owner, yoloId, cleanupTimeout.Token);
+            await projects.DeleteAsync(owner, anomalibId, cleanupTimeout.Token);
+            await projects.DeleteAsync(otherOwner, foreignId, cleanupTimeout.Token);
         }
     }
 
@@ -70,18 +74,19 @@ public sealed class AnomalibProjectTests
     [Fact]
     public async Task InitializeAsync_EnsuresProjectKindColumnWithYoloDefault()
     {
+        var testToken = TestContext.Current.CancellationToken;
         await using var projects = new ProjectOperate("anomalib-schema-" + Guid.NewGuid().ToString("N"));
 
-        Assert.True((await projects.InitializeAsync()).Status);
+        Assert.True((await projects.InitializeAsync(testToken)).Status);
 
         var databasePath = Path.Combine(PublicHandler.DefaultPath, "db", PublicHandler.DefaultDBName);
         await using var connection = new SqliteConnection($"Data Source={databasePath}");
-        await connection.OpenAsync();
+        await connection.OpenAsync(testToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA table_info([project])";
-        await using var reader = await command.ExecuteReaderAsync();
+        await using var reader = await command.ExecuteReaderAsync(testToken);
         var found = false;
-        while (await reader.ReadAsync())
+        while (await reader.ReadAsync(testToken))
         {
             if (!string.Equals(reader.GetString(1), "kind", StringComparison.OrdinalIgnoreCase)) { continue; }
             found = true;

@@ -45,7 +45,8 @@ public sealed class DestructiveConfirmationTests
     [Fact]
     public void YoloStop_RequestAndCancelLeaveTrainingActive()
     {
-        var page = new TrainPage { ProjectId = "project" };
+        var page = new TrainPage();
+        ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(TrainPage.ProjectId)] = "project" }).SetParameterProperties(page);
         var status = new TrainingStatus { ProjectId = "project", Phase = TrainingPhase.Training };
         Set(page, "_status", status);
         Set(page, "_projectName", "零件检测");
@@ -72,7 +73,8 @@ public sealed class DestructiveConfirmationTests
         ((System.Collections.IDictionary)Field(training, "_statuses")!).Add(key, status);
         using var cancellation = new CancellationTokenSource();
         ((System.Collections.IDictionary)Field(training, "_runCancellations")!).Add(key, cancellation);
-        var page = new TrainPage { ProjectId = "project" };
+        var page = new TrainPage();
+        ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(TrainPage.ProjectId)] = "project" }).SetParameterProperties(page);
         typeof(TrainPage).GetProperty("Training", Members)!.SetValue(page, training);
         Set(page, "_owner", owner); Set(page, "_status", status.Clone());
         try
@@ -102,7 +104,8 @@ public sealed class DestructiveConfirmationTests
         var completion = (TaskCompletionSource)stateType.GetProperty("Completion")!.GetValue(state)!;
         ((System.Collections.IDictionary)Field(workflow, "_runs")!).Add("alice\nproject", state);
         using var registration = cancellation.Token.Register(() => completion.TrySetResult());
-        var page = new AnomalibTrainPage { ProjectId = "project" };
+        var page = new AnomalibTrainPage();
+        ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(AnomalibTrainPage.ProjectId)] = "project" }).SetParameterProperties(page);
         typeof(AnomalibTrainPage).GetProperty("Workflow", Members)!.SetValue(page, workflow);
         Set(page, "_owner", "alice");
         Set(page, "_status", new AnomalibTrainingStatus { Phase = AnomalibTrainingPhase.Training });

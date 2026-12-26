@@ -65,7 +65,8 @@ public sealed class AnomalibInferenceBehaviorTests : IDisposable
     {
         _inference.Release(_onnxPath);
         _inference.Dispose();
-        if (Directory.Exists(_root)) { Directory.Delete(_root, recursive: true); }
+        // 推理会话释放后，只对临时目录的 Windows 共享锁做有限重试，永久占用仍会使测试失败。
+        TestFileCleanup.DeleteDirectory(_root);
     }
 
     private Task<AnomalibInferenceOutput> IdentifyAsync(AnomalibInferenceOptions? options = null)

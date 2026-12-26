@@ -56,7 +56,7 @@ public sealed class ApiRuntimeHardwareTests
     {
         await using var factory = new ApiRuntimeApplicationFactory();
         using var client = factory.CreateClient();
-        factory.Services.GetRequiredService<OnnxRuntimeService>().Configure(new());
+        factory.Services.GetRequiredService<OnnxRuntimeService>().Configure(new(), TestContext.Current.CancellationToken);
         using var bitmap = new SKBitmap(32, 32);
         bitmap.Erase(SKColors.Gray);
         using var png = bitmap.Encode(SKEncodedImageFormat.Png, 90);
@@ -121,7 +121,7 @@ public sealed class ApiRuntimeHardwareTests
         await using var factory = new ApiRuntimeApplicationFactory();
         using var client = factory.CreateClient();
         var service = factory.Services.GetRequiredService<OnnxRuntimeService>();
-        service.Configure(new());
+        service.Configure(new(), TestContext.Current.CancellationToken);
         var before = service.CaptureSnapshot();
         using var body = new StringContent("{\"Hardware\":\"Cuda\",\"GpuId\":2147483647}", Encoding.UTF8, "application/json");
         using var response = await client.PutAsync("/api/runtime/hardware", body, TestContext.Current.CancellationToken);
@@ -153,7 +153,7 @@ public sealed class ApiRuntimeHardwareTests
             using var cache = new InferenceSessionCache();
             var service = new OnnxRuntimeService(store, cache);
             var before = service.CaptureSnapshot();
-            service.Configure(new());
+            service.Configure(new(), TestContext.Current.CancellationToken);
             Assert.Equal("cuda:3", before.CacheKey);
             Assert.Equal("cpu", service.CaptureSnapshot().CacheKey);
             Assert.True(service.CaptureSnapshot().Generation > before.Generation);

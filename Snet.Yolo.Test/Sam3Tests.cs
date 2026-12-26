@@ -14,7 +14,7 @@ public sealed class Sam3Tests
     public void Pixels_AreSquareRgbChwNormalized()
     {
         using var bitmap = new SKBitmap(20, 10); bitmap.Erase(SKColors.Red);
-        var pixels = SamOnnxRuntime.Sam3Pixels(bitmap, default); var plane = 1008 * 1008;
+        var pixels = SamOnnxRuntime.Sam3Pixels(bitmap, TestContext.Current.CancellationToken); var plane = 1008 * 1008;
         Assert.Equal(3 * plane, pixels.Length);
         Assert.All(pixels.Take(plane), v => Assert.Equal(1, v));
         Assert.All(pixels.Skip(plane), v => Assert.Equal(-1, v));
@@ -35,6 +35,7 @@ public sealed class Sam3Tests
     [InlineData(true)]
     public async Task ExternalWeights_AreBothVerifiedBeforePublishingVersion(bool corruptDecoder)
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "sam3-store-" + Guid.NewGuid().ToString("N"));
         var bytes = new byte[] { 1, 2, 3 }; var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var definition = new SamModelDefinition(SamModelKind.Sam3, "test", "sam3", "owner/test", new('a', 40),
@@ -53,18 +54,18 @@ public sealed class Sam3Tests
             var store = new SamModelStore(root, [definition], client);
             if (corruptDecoder)
             {
-                await Assert.ThrowsAsync<InvalidDataException>(() => store.EnsureReadyAsync(SamModelKind.Sam3));
+                await Assert.ThrowsAsync<InvalidDataException>(() => store.EnsureReadyAsync(SamModelKind.Sam3, cancellationToken: testToken));
                 Assert.False(File.Exists(Path.Combine(root, "sam/sam3/active-model.json")));
                 Assert.False(File.Exists(store.GetEncoderPath(SamModelKind.Sam3)));
                 Assert.Empty(Directory.GetFiles(root, "*.partial", SearchOption.AllDirectories));
             }
             else
             {
-                await store.EnsureReadyAsync(SamModelKind.Sam3);
-                Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(root, "sam/sam3/onnx/decoder.onnx_data")));
+                await store.EnsureReadyAsync(SamModelKind.Sam3, cancellationToken: testToken);
+                Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(root, "sam/sam3/onnx/decoder.onnx_data"), testToken));
                 Assert.True(File.Exists(Path.Combine(root, "sam/sam3/active-model.json")));
                 Assert.EndsWith("encoder.onnx_data", requests[1]); Assert.EndsWith("decoder.onnx_data", requests[2]);
-                requests.Clear(); await new SamModelStore(root, [definition], client).EnsureReadyAsync(SamModelKind.Sam3);
+                requests.Clear(); await new SamModelStore(root, [definition], client).EnsureReadyAsync(SamModelKind.Sam3, cancellationToken: testToken);
                 Assert.Empty(requests);
             }
         }
@@ -88,7 +89,7 @@ public sealed class Sam3Tests
         }));
         var root = Path.Combine(Path.GetTempPath(), "sam3-check-" + Guid.NewGuid().ToString("N"));
         var store = new SamModelStore(root, [definition], client);
-        var status = await store.CheckForUpdatesAsync(SamModelKind.Sam3);
+        var status = await store.CheckForUpdatesAsync(SamModelKind.Sam3, TestContext.Current.CancellationToken);
         Assert.True(status.UnverifiedUpstream); Assert.False(status.CanUpdate); Assert.False(Directory.Exists(root));
     }
 

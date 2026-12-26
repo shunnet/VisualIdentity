@@ -29,43 +29,45 @@ public sealed class DeepReviewRepairTests
     [Fact]
     public async Task Workspace_StaleSaveRejected_ImportPreservesLatestAnnotations_DeletedProjectNotRecreated()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var owner = "review-" + Guid.NewGuid().ToString("N");
         var project = new WorkspaceProject { Name = "并发保存回归", Tasks = [new() { Id = 1, Data = new JsonObject { ["image"] = "original.png" } }] };
         await using var projects = new ProjectOperate(owner + "-projects");
         await using var tasks = new ProjectTaskOperate(owner + "-tasks");
         // 这些持久化操作不访问训练服务，也不启动任何训练进程。
         var service = new WorkspaceService(projects, tasks, null!, new CurrentUserContext(new TestUser(owner)), NullLogger<WorkspaceService>.Instance);
-        await service.SaveProjectAsync(project);
-        var stale = (await service.GetProjectAsync(project.Id))!;
+        await service.SaveProjectAsync(project, testToken);
+        var stale = (await service.GetProjectAsync(project.Id, testToken))!;
         try
         {
-            var latest = (await service.GetProjectAsync(project.Id))!;
+            var latest = (await service.GetProjectAsync(project.Id, testToken))!;
             latest.Tasks[0].Data!["confirmed"] = "已保存的新标注";
-            await service.SaveTaskSnapshotAsync(project.Id, 0, 1, service.CreateTaskSnapshot(latest.Tasks[0]));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveProjectAsync(stale));
-            await service.AppendTasksAsync(stale, [new() { Data = new JsonObject { ["image"] = "new.png" } }]);
-            var loaded = (await service.GetProjectAsync(project.Id))!;
+            await service.SaveTaskSnapshotAsync(project.Id, 0, 1, service.CreateTaskSnapshot(latest.Tasks[0]), ct: testToken);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveProjectAsync(stale, testToken));
+            await service.AppendTasksAsync(stale, [new() { Data = new JsonObject { ["image"] = "new.png" } }], ct: testToken);
+            var loaded = (await service.GetProjectAsync(project.Id, testToken))!;
             Assert.Equal(2, loaded.Tasks.Count);
             Assert.Equal("已保存的新标注", loaded.Tasks[0].Data!["confirmed"]!.ToString());
             Assert.Equal(2, loaded.Tasks[1].Id);
             var oldXml = loaded.LabelConfigXml;
             var staleTask = service.CreateTaskSnapshot(loaded.Tasks[0]);
             loaded.LabelConfigXml = oldXml + "\n<!-- labels updated -->";
-            await service.SaveProjectAsync(loaded);
+            await service.SaveProjectAsync(loaded, testToken);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: oldXml));
-            await service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: loaded.LabelConfigXml);
-            var query = await projects.QueryAsync(owner, project.Id);
+                service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: oldXml, ct: testToken));
+            await service.SaveTaskSnapshotAsync(loaded.Id, 0, 1, staleTask, expectedLabelConfigXml: loaded.LabelConfigXml, ct: testToken);
+            var query = await projects.QueryAsync(owner, project.Id, testToken);
             Assert.True(query.GetDetails(out List<ProjectData>? rows));
-            Assert.True((await projects.DeleteAggregateAsync(Assert.Single(rows!).id, owner, project.Id)).Status);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveProjectAsync(loaded));
-            Assert.Null(await service.GetProjectAsync(project.Id));
+            Assert.True((await projects.DeleteAggregateAsync(Assert.Single(rows!).id, owner, project.Id, testToken)).Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveProjectAsync(loaded, testToken));
+            Assert.Null(await service.GetProjectAsync(project.Id, testToken));
         }
         finally
         {
-            var query = await projects.QueryAsync(owner, project.Id);
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
+            var query = await projects.QueryAsync(owner, project.Id, cleanupTimeout.Token);
             if (query.GetDetails(out List<ProjectData>? rows) && rows is { Count: > 0 })
-            { await projects.DeleteAggregateAsync(rows[0].id, owner, project.Id); }
+            { await projects.DeleteAggregateAsync(rows[0].id, owner, project.Id, cleanupTimeout.Token); }
         }
     }
 
@@ -202,20 +204,21 @@ public sealed class DeepReviewRepairTests
         const int originalWidth = 1920, workWidth = 1024;
         var x = (int)(p.X * workWidth / originalWidth); var y = (int)(p.Y * 4 / 8);
         var mask = new byte[workWidth * 4]; mask[y * workWidth + x] = 255;
-        var result = Snet.Yolo.Server.sam.SamMaskGeometry.Create(mask, workWidth, 4, originalWidth, 8, x, y, 1);
+        var result = Snet.Yolo.Server.sam.SamMaskGeometry.Create(mask, workWidth, 4, originalWidth, 8, x, y, 1, TestContext.Current.CancellationToken);
         Assert.Equal(255, result.Mask[(int)p.Y * originalWidth + (int)p.X]);
     }
 
     [Fact]
     public async Task Editor_ProjectSwitchReloadsProject_AndQueuedSaveKeepsOriginalIdentity()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var owner = "editor-" + Guid.NewGuid().ToString("N");
         await using var projects = new ProjectOperate(owner + "-projects");
         await using var tasks = new ProjectTaskOperate(owner + "-tasks");
         var workspace = new WorkspaceService(projects, tasks, null!, new CurrentUserContext(new TestUser(owner)), NullLogger<WorkspaceService>.Instance);
         var a = new WorkspaceProject { LabelConfigXml = "<View><Image name='image' value='$image'/><RectangleLabels name='rect' toName='image'><Label value='first'/><Label value='defect'/></RectangleLabels></View>", Tasks = [new() { Id = 1, Data = new JsonObject { ["image"] = "a.png" } }] };
         var b = new WorkspaceProject { LabelConfigXml = a.LabelConfigXml, Tasks = [new() { Id = 1, Data = new JsonObject { ["image"] = "b.png" } }] };
-        await workspace.SaveProjectAsync(a); await workspace.SaveProjectAsync(b);
+        await workspace.SaveProjectAsync(a, testToken); await workspace.SaveProjectAsync(b, testToken);
         var editor = new Snet.Yolo.Tasks.Components.Pages.Editor { Language = new() };
         var type = editor.GetType();
         type.GetProperty("ProjectId")!.SetValue(editor, a.Id);
@@ -233,20 +236,21 @@ public sealed class DeepReviewRepairTests
             type.GetField("_saveQueue", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(editor, gate.Task);
             type.GetMethod("QueueCurrentTaskSave", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, null);
             type.GetProperty("ProjectId")!.SetValue(editor, b.Id);
-            var switching = Load(); gate.SetResult(); await switching.WaitAsync(TimeSpan.FromSeconds(10));
+            var switching = Load(); gate.SetResult(); await switching.WaitAsync(TimeSpan.FromSeconds(10), testToken);
             Assert.Equal("b.png", type.GetField("_imageUrl", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor));
             Assert.Equal("first", type.GetMethod("ActiveLabelValue", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, null));
-            Assert.Equal("A", (await workspace.GetProjectAsync(a.Id))!.Tasks[0].Data!["savedFrom"]!.ToString());
-            Assert.Null((await workspace.GetProjectAsync(b.Id))!.Tasks[0].Data!["savedFrom"]);
+            Assert.Equal("A", (await workspace.GetProjectAsync(a.Id, testToken))!.Tasks[0].Data!["savedFrom"]!.ToString());
+            Assert.Null((await workspace.GetProjectAsync(b.Id, testToken))!.Tasks[0].Data!["savedFrom"]);
         }
         finally
         {
+            using var cleanupTimeout = TestCleanup.CreateTimeout();
             await editor.DisposeAsync();
             foreach (var id in new[] { a.Id, b.Id })
             {
-                var query = await projects.QueryAsync(owner, id);
+                var query = await projects.QueryAsync(owner, id, cleanupTimeout.Token);
                 if (query.GetDetails(out List<ProjectData>? rows) && rows is { Count: > 0 })
-                { await projects.DeleteAggregateAsync(rows[0].id, owner, id); }
+                { await projects.DeleteAggregateAsync(rows[0].id, owner, id, cleanupTimeout.Token); }
             }
         }
     }
@@ -264,7 +268,7 @@ public sealed class DeepReviewRepairTests
         var runs = (System.Collections.IDictionary)type.GetField("_runs", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(workflow)!;
         runs.Add("owner\nproject", state);
         using var registration = cancellation.Token.Register(() => completion.TrySetResult());
-        await workflow.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        await workflow.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(cancellation.IsCancellationRequested); Assert.True(completion.Task.IsCompletedSuccessfully);
         cancellation.Dispose();
     }

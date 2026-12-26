@@ -15,6 +15,7 @@ public sealed class AnomalibModelRegistryTests
     [InlineData(AnomalibModelKind.PatchCore, "patchCore", "PatchCore")]
     public async Task RegisterAsync_RestrictsOwnerAndRejectsModifiedModel(AnomalibModelKind kind, string algorithm, string displayName)
     {
+        var testToken = TestContext.Current.CancellationToken;
         var owner = "registry-" + Guid.NewGuid().ToString("N");
         var projectId = Guid.NewGuid().ToString("N");
         var root = AnomalibModelRegistry.ProjectRoot(owner, projectId);
@@ -26,9 +27,9 @@ public sealed class AnomalibModelRegistryTests
             var checkpointPath = Path.Combine(artifacts, "model.ckpt");
             var manifestPath = Path.Combine(artifacts, "model.manifest.json");
             var bytes = new byte[] { 1, 2, 3, 4 };
-            await File.WriteAllBytesAsync(onnxPath, bytes);
-            await File.WriteAllBytesAsync(checkpointPath, bytes);
-            await File.WriteAllTextAsync(manifestPath, ValidManifest(Convert.ToHexStringLower(SHA256.HashData(bytes))).Replace("\"padim\"", $"\"{algorithm}\"", StringComparison.Ordinal));
+            await File.WriteAllBytesAsync(onnxPath, bytes, testToken);
+            await File.WriteAllBytesAsync(checkpointPath, bytes, testToken);
+            await File.WriteAllTextAsync(manifestPath, ValidManifest(Convert.ToHexStringLower(SHA256.HashData(bytes))).Replace("\"padim\"", $"\"{algorithm}\"", StringComparison.Ordinal), testToken);
             var artifact = new AnomalibTrainingArtifact
             {
                 Owner = owner,
@@ -42,30 +43,30 @@ public sealed class AnomalibModelRegistryTests
             };
             var registry = new AnomalibModelRegistry();
             await registry.RegisterAsync(artifact, CancellationToken.None);
-            Assert.Single(await registry.ListAsync(owner));
-            Assert.Empty(await registry.ListAsync(owner + "-other"));
-            var registered = Assert.Single(await registry.ListAsync(owner));
+            Assert.Single(await registry.ListAsync(owner, testToken));
+            Assert.Empty(await registry.ListAsync(owner + "-other", testToken));
+            var registered = Assert.Single(await registry.ListAsync(owner, testToken));
             Assert.StartsWith(displayName, registered.Name);
             Assert.True(registered.IsTrainingModel);
             Assert.NotNull(registered.TrainingCompletedAtUtc);
             Assert.EndsWith(registered.TrainingCompletedAtUtc.Value.ToLocalTime().ToString("HHmmssffff"), registered.Name);
             await registry.RegisterAsync(artifact, TestContext.Current.CancellationToken);
-            Assert.Equal(registered.Name, Assert.Single(await registry.ListAsync(owner)).Name);
-            Assert.False(await registry.UpdateAsync(owner + "-other", projectId, registered.RunId, "私有模型", null));
-            Assert.True(await registry.UpdateAsync(owner, projectId, registered.RunId, "更新名称", "更新描述"));
-            var updated = Assert.Single(await registry.ListAsync(owner));
+            Assert.Equal(registered.Name, Assert.Single(await registry.ListAsync(owner, testToken)).Name);
+            Assert.False(await registry.UpdateAsync(owner + "-other", projectId, registered.RunId, "私有模型", null, testToken));
+            Assert.True(await registry.UpdateAsync(owner, projectId, registered.RunId, "更新名称", "更新描述", testToken));
+            var updated = Assert.Single(await registry.ListAsync(owner, testToken));
             Assert.Equal("更新名称", updated.Name);
             Assert.Equal("更新描述", updated.Description);
             Assert.Equal(kind, updated.Model);
             using (var package = new MemoryStream())
             {
-                await AnomalibModelRegistry.WritePackageAsync(registered, package);
+                await AnomalibModelRegistry.WritePackageAsync(registered, package, testToken);
                 package.Position = 0;
                 using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
                 Assert.Equal(["model.onnx", "model.manifest.json"], archive.Entries.Select(entry => entry.FullName).ToArray());
             }
             string temporaryPackagePath;
-            await using (var download = await AnomalibModelRegistry.OpenPackageDownloadAsync(registered))
+            await using (var download = await AnomalibModelRegistry.OpenPackageDownloadAsync(registered, testToken))
             {
                 temporaryPackagePath = download.Name;
                 Assert.True(download.CanSeek);
@@ -76,28 +77,28 @@ public sealed class AnomalibModelRegistryTests
             var normalDirectory = Path.Combine(root, "normal");
             Directory.CreateDirectory(normalDirectory);
             var normalImage = Path.Combine(normalDirectory, "sample.png");
-            await File.WriteAllBytesAsync(normalImage, bytes);
-            await File.WriteAllBytesAsync(onnxPath, new byte[] { 9, 9, 9 });
+            await File.WriteAllBytesAsync(normalImage, bytes, testToken);
+            await File.WriteAllBytesAsync(onnxPath, new byte[] { 9, 9, 9 }, testToken);
             await Assert.ThrowsAsync<InvalidDataException>(() => registry.RegisterAsync(artifact, CancellationToken.None));
-            Assert.False(await registry.DeleteAsync(owner + "-other", projectId, registered.RunId));
-            Assert.False(await registry.DeleteAsync(owner, projectId, "../other"));
-            Assert.True(await registry.DeleteAsync(owner, projectId, registered.RunId));
+            Assert.False(await registry.DeleteAsync(owner + "-other", projectId, registered.RunId, testToken));
+            Assert.False(await registry.DeleteAsync(owner, projectId, "../other", testToken));
+            Assert.True(await registry.DeleteAsync(owner, projectId, registered.RunId, testToken));
             Assert.True(Directory.Exists(artifacts));
             Assert.True(File.Exists(onnxPath));
             Assert.True(File.Exists(manifestPath));
             Assert.True(File.Exists(checkpointPath));
             Assert.False(File.Exists(Path.Combine(artifacts, "registered.json")));
             // 恢复测试刻意篡改的文件并补上完整导出报告，验证训练指标页仍能下载源模型。
-            await File.WriteAllBytesAsync(onnxPath, bytes);
-            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(artifacts)!, "result.json"), """{"status":"passed","exportSucceeded":true,"sampleCount":2,"normalSampleCount":2,"normalFalsePositiveCount":0,"maxScoreDifference":0,"minimumMaskIou":1,"labelMismatches":0,"errors":[]}""");
-            await using (var trainingDownload = await registry.OpenTrainingPackageDownloadAsync(owner, projectId, registered.RunId))
+            await File.WriteAllBytesAsync(onnxPath, bytes, testToken);
+            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(artifacts)!, "result.json"), """{"status":"passed","exportSucceeded":true,"sampleCount":2,"normalSampleCount":2,"normalFalsePositiveCount":0,"maxScoreDifference":0,"minimumMaskIou":1,"labelMismatches":0,"errors":[]}""", testToken);
+            await using (var trainingDownload = await registry.OpenTrainingPackageDownloadAsync(owner, projectId, registered.RunId, testToken))
             {
                 Assert.NotNull(trainingDownload);
                 using var archive = new ZipArchive(trainingDownload, ZipArchiveMode.Read, leaveOpen: true);
                 Assert.Equal(2, archive.Entries.Count);
             }
             Assert.True(File.Exists(normalImage));
-            Assert.Empty(await registry.ListAsync(owner));
+            Assert.Empty(await registry.ListAsync(owner, testToken));
         }
         finally { TestFileCleanup.DeleteDirectory(root); }
     }
@@ -106,6 +107,7 @@ public sealed class AnomalibModelRegistryTests
     [Fact]
     public async Task ImportAsync_RejectsInvalidPackageAndCleansUp()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var owner = "registry-import-" + Guid.NewGuid().ToString("N");
         var ownerRoot = Path.Combine(AppContext.BaseDirectory, "train", "anomalib", UserStoragePath.Segment(owner));
         var registry = new AnomalibModelRegistry();
@@ -114,17 +116,17 @@ public sealed class AnomalibModelRegistryTests
         {
             using (var wrongType = Package(modelBytes, ValidManifest(Convert.ToHexStringLower(SHA256.HashData(modelBytes)))))
             {
-                await Assert.ThrowsAsync<AnomalibModelImportException>(() => registry.ImportAsync(owner, wrongType, "模型 A", "描述", AnomalibModelKind.EfficientAdSmall));
+                await Assert.ThrowsAsync<AnomalibModelImportException>(() => registry.ImportAsync(owner, wrongType, "模型 A", "描述", AnomalibModelKind.EfficientAdSmall, cancellationToken: testToken));
             }
             using (var wrongHash = Package(modelBytes, ValidManifest(new string('a', 64))))
             {
-                await Assert.ThrowsAsync<AnomalibModelImportException>(() => registry.ImportAsync(owner, wrongHash, "模型 B", "描述", AnomalibModelKind.Padim));
+                await Assert.ThrowsAsync<AnomalibModelImportException>(() => registry.ImportAsync(owner, wrongHash, "模型 B", "描述", AnomalibModelKind.Padim, cancellationToken: testToken));
             }
             using (var invalidOnnx = Package(modelBytes, ValidManifest(Convert.ToHexStringLower(SHA256.HashData(modelBytes)))))
             {
-                await Assert.ThrowsAnyAsync<Exception>(() => registry.ImportAsync(owner, invalidOnnx, "模型 C", "描述", AnomalibModelKind.Padim));
+                await Assert.ThrowsAnyAsync<Exception>(() => registry.ImportAsync(owner, invalidOnnx, "模型 C", "描述", AnomalibModelKind.Padim, cancellationToken: testToken));
             }
-            Assert.Empty(await registry.ListAsync(owner));
+            Assert.Empty(await registry.ListAsync(owner, testToken));
             if (Directory.Exists(ownerRoot)) { Assert.Empty(Directory.EnumerateFileSystemEntries(ownerRoot)); }
         }
         finally { if (Directory.Exists(ownerRoot)) { TestFileCleanup.DeleteDirectory(ownerRoot); } }
@@ -149,6 +151,7 @@ public sealed class AnomalibModelRegistryTests
     [InlineData(true)]
     public async Task ImportAsync_ValidPackage_PersistsMetadata(bool longPath)
     {
+        var testToken = TestContext.Current.CancellationToken;
         var owner = "registry-import-valid-" + Guid.NewGuid().ToString("N");
         // 深目录覆盖原生加载器的 MAX_PATH 限制，默认目录仍验证宿主的实际路径。
         var testRoot = longPath ? Directory.CreateTempSubdirectory("snet-onnx-").FullName : null;
@@ -160,8 +163,8 @@ public sealed class AnomalibModelRegistryTests
         try
         {
             using var package = Package(modelBytes, ValidManifest(Convert.ToHexStringLower(SHA256.HashData(modelBytes)), 32));
-            var imported = await registry.ImportAsync(owner, package, "  表面检测  ", "工件表面", AnomalibModelKind.Padim);
-            var listed = Assert.Single(await registry.ListAsync(owner));
+            var imported = await registry.ImportAsync(owner, package, "  表面检测  ", "工件表面", AnomalibModelKind.Padim, cancellationToken: testToken);
+            var listed = Assert.Single(await registry.ListAsync(owner, testToken));
             Assert.Equal("表面检测", listed.Name);
             Assert.Equal("工件表面", listed.Description);
             Assert.Equal(AnomalibModelKind.Padim, listed.Model);
@@ -169,19 +172,19 @@ public sealed class AnomalibModelRegistryTests
             var imagePath = Path.Combine(ownerRoot, "options-test.png");
             using (var bitmap = new SkiaSharp.SKBitmap(32, 32))
             using (var encoded = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100))
-            { await File.WriteAllBytesAsync(imagePath, encoded.ToArray()); }
+            { await File.WriteAllBytesAsync(imagePath, encoded.ToArray(), testToken); }
             using (var inference = new AnomalibOnnxInference(new CpuOptions()))
             {
-                Assert.Empty((await inference.IdentifyAsync(listed.OnnxPath, listed.ManifestPath, imagePath)).Result.Regions);
+                Assert.Empty((await inference.IdentifyAsync(listed.OnnxPath, listed.ManifestPath, imagePath, cancellationToken: testToken)).Result.Regions);
                 var filtered = await inference.IdentifyAsync(listed.OnnxPath, listed.ManifestPath, imagePath,
-                    options: new() { PixelThreshold = 0, MinimumArea = 16 });
+                    options: new() { PixelThreshold = 0, MinimumArea = 16 }, cancellationToken: testToken);
                 Assert.Equal(16, Assert.Single(filtered.Result.Regions).PixelArea);
                 Assert.False(filtered.Result.IsAnomalous);
                 Assert.Empty((await inference.IdentifyAsync(listed.OnnxPath, listed.ManifestPath, imagePath,
-                    options: new() { PixelThreshold = 0, MinimumArea = 17 })).Result.Regions);
+                    options: new() { PixelThreshold = 0, MinimumArea = 17 }, cancellationToken: testToken)).Result.Regions);
             }
-            Assert.True(await registry.DeleteAsync(owner, listed.ProjectId, listed.RunId));
-            Assert.Empty(await registry.ListAsync(owner));
+            Assert.True(await registry.DeleteAsync(owner, listed.ProjectId, listed.RunId, testToken));
+            Assert.Empty(await registry.ListAsync(owner, testToken));
         }
         finally
         {

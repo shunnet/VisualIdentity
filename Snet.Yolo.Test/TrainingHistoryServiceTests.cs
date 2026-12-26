@@ -65,45 +65,48 @@ public sealed class TrainingHistoryServiceTests : IDisposable
     [Fact]
     public async Task Delete_RecordPointingAtTheRunsRoot_IsRefusedAndKeepsEveryRun()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var other = CreateFile(Path.Combine(YoloProject, "runs", "other", "weights", "best.pt"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "tampered", "runs/"));
+        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "tampered", "runs/"), testToken);
 
-        var result = await _service.DeleteAsync(ProjectKind.Yolo, Owner, Project, "tampered");
+        var result = await _service.DeleteAsync(ProjectKind.Yolo, Owner, Project, "tampered", testToken);
 
         Assert.Equal(TrainingDeleteResult.Failed, result);
         Assert.True(File.Exists(other));
-        Assert.NotNull(await _store.FindAsync(ProjectKind.Yolo, Owner, Project, "tampered"));
+        Assert.NotNull(await _store.FindAsync(ProjectKind.Yolo, Owner, Project, "tampered", testToken));
     }
 
     /// <summary>正常的 YOLO 训练只删除它自己的输出目录与记录。</summary>
     [Fact]
     public async Task Delete_ValidYoloRun_RemovesOnlyThatRunAndItsRecord()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var kept = CreateFile(Path.Combine(YoloProject, "runs", "b", "weights", "best.pt"));
         CreateFile(Path.Combine(YoloProject, "runs", "a", "weights", "best.pt"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "a", "runs/a", "runs/a/weights/best.pt"));
+        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "a", "runs/a", "runs/a/weights/best.pt"), testToken);
 
-        var result = await _service.DeleteAsync(ProjectKind.Yolo, Owner, Project, "a");
+        var result = await _service.DeleteAsync(ProjectKind.Yolo, Owner, Project, "a", testToken);
 
         Assert.Equal(TrainingDeleteResult.Deleted, result);
         Assert.False(Directory.Exists(Path.Combine(YoloProject, "runs", "a")));
         Assert.True(File.Exists(kept));
-        Assert.Null(await _store.FindAsync(ProjectKind.Yolo, Owner, Project, "a"));
+        Assert.Null(await _store.FindAsync(ProjectKind.Yolo, Owner, Project, "a", testToken));
     }
 
     /// <summary>Anomalib 的运行目录必须是工程目录的直接子目录；嵌套路径被拒绝，合法目录被删除。</summary>
     [Fact]
     public async Task Delete_AnomalibRunDirectory_MustBeADirectChildOfTheProject()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var anomalibProject = _store.ProjectDirectory(ProjectKind.Anomalib, Owner, Project);
         var nested = CreateFile(Path.Combine(anomalibProject, "nested", "anomalib-run-x", "artifacts", "model.onnx"));
         CreateFile(Path.Combine(anomalibProject, "anomalib-run-ok", "artifacts", "model.onnx"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Anomalib, "nested-run", "nested/anomalib-run-x"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Anomalib, "ok-run", "anomalib-run-ok"));
+        await _store.SaveAsync(Owner, Record(ProjectKind.Anomalib, "nested-run", "nested/anomalib-run-x"), testToken);
+        await _store.SaveAsync(Owner, Record(ProjectKind.Anomalib, "ok-run", "anomalib-run-ok"), testToken);
 
-        Assert.Equal(TrainingDeleteResult.Failed, await _service.DeleteAsync(ProjectKind.Anomalib, Owner, Project, "nested-run"));
+        Assert.Equal(TrainingDeleteResult.Failed, await _service.DeleteAsync(ProjectKind.Anomalib, Owner, Project, "nested-run", testToken));
         Assert.True(File.Exists(nested));
-        Assert.Equal(TrainingDeleteResult.Deleted, await _service.DeleteAsync(ProjectKind.Anomalib, Owner, Project, "ok-run"));
+        Assert.Equal(TrainingDeleteResult.Deleted, await _service.DeleteAsync(ProjectKind.Anomalib, Owner, Project, "ok-run", testToken));
         Assert.False(Directory.Exists(Path.Combine(anomalibProject, "anomalib-run-ok")));
     }
 
@@ -111,16 +114,17 @@ public sealed class TrainingHistoryServiceTests : IDisposable
     [Fact]
     public async Task Download_YoloModel_OnlyServesPtFilesUnderRuns()
     {
+        var testToken = TestContext.Current.CancellationToken;
         CreateFile(Path.Combine(YoloProject, "history", "secret.json"), [9, 9]);
         CreateFile(Path.Combine(YoloProject, "runs", "a", "weights", "notes.txt"), [9, 9]);
         CreateFile(Path.Combine(YoloProject, "runs", "a", "weights", "best.pt"), [1, 2, 3]);
-        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "outside", "runs/a", "history/secret.json"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "text", "runs/a", "runs/a/weights/notes.txt"));
-        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "good", "runs/a", "runs/a/weights/best.pt"));
+        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "outside", "runs/a", "history/secret.json"), testToken);
+        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "text", "runs/a", "runs/a/weights/notes.txt"), testToken);
+        await _store.SaveAsync(Owner, Record(ProjectKind.Yolo, "good", "runs/a", "runs/a/weights/best.pt"), testToken);
 
-        Assert.Null(await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "outside", "pt"));
-        Assert.Null(await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "text", "pt"));
-        var download = await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "good", "pt");
+        Assert.Null(await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "outside", "pt", testToken));
+        Assert.Null(await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "text", "pt", testToken));
+        var download = await _service.OpenDownloadAsync(ProjectKind.Yolo, Owner, Project, "good", "pt", testToken);
 
         Assert.NotNull(download);
         await using var stream = download.Stream;

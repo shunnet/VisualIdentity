@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2023-2026 Niklas Swärd
 // https://github.com/NickSwardh/YoloDotNet
 
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Snet.Yolo.Server.yolo.Enums;
 using Snet.Yolo.Server.yolo.Exceptions;
 using Snet.Yolo.Server.yolo.Models;
-using System.Buffers;
-using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
 namespace Snet.Yolo.Server.yolo.Extensions
@@ -14,182 +14,86 @@ namespace Snet.Yolo.Server.yolo.Extensions
     /// <summary>Parses runtime ONNX metadata into YoloDotNet model metadata.</summary>
     public static class ParseOnnxData
     {
-        /// <summary>Parses inputs, outputs, labels, type, task, and version from an ONNX session.</summary>
-        /// <param name="onnxData">An ONNX Runtime session or compatible metadata source.</param>
-        /// <returns>The validated model metadata.</returns>
+        /// <summary>从运行时会话或已有元数据快照解析模型，不依赖运行时反射或属性名约定。</summary>
+        /// <param name="onnxData">原生 <see cref="InferenceSession"/> 或提供输入输出形状、数据类型及自定义元数据的 <see cref="OnnxModel"/>。</param>
+        /// <returns>具有独立维度数组、元数据字典和标签的模型快照。</returns>
         public static OnnxModel ParseOnnx(this object onnxData)
         {
-            var inputs = GetShape<long>(onnxData, "InputMetadata");
-            var outputs = GetShape<int>(onnxData, "OutputMetadata");
-            if (inputs.Count != 1)
-                throw new YoloDotNetModelException($"YOLO models must define exactly one image input; found {inputs.Count}.");
+            // 保留执行提供程序通过 object 暴露的会话入口，两条读取路径共用相同的模型校验。
+            var (inputs, outputs, metadata, dataType) = onnxData switch
+            {
+                InferenceSession session => ReadSession(session),
+                OnnxModel model => CopyMetadata(model),
+                _ => throw new YoloDotNetModelException("Expected an ONNX Runtime session or an OnnxModel metadata snapshot.")
+            };
 
-            var metadata = GetMetadata(onnxData);
-            var model = new OnnxModel
+            return new OnnxModel
             {
                 InputShapes = inputs,
                 OutputShapes = outputs,
                 CustomMetaData = metadata,
-                ModelDataType = GetModelDataType(onnxData),
+                ModelDataType = dataType,
                 ModelType = GetModelType(GetRequiredMetadata(metadata, "task")),
                 ModelVersion = GetModelVersion(GetRequiredMetadata(metadata, "description")),
                 Labels = MapLabelsAndColors(GetRequiredMetadata(metadata, "names")),
                 InputShapeSize = CalculateTotalInputShapeSize(inputs.Single().Value)
             };
-
-            return model;
         }
 
         #region Helper Methods
-        /// <summary>
-        /// Retrieves the shape dimensions for each input or output from an ONNX model property and returns them as a dictionary.
-        /// </summary>
-        private static Dictionary<string, T[]> GetShape<T>(object onnxData, string propertyName)
+        /// <summary>YOLO 推理模块只接受单个图像输入，读取张量前先校验两类来源的输入数。</summary>
+        private static void ValidateInputCount(int count)
+        {
+            if (count != 1)
+                throw new YoloDotNetModelException($"YOLO models must define exactly one image input; found {count}.");
+        }
+
+        /// <summary>按运行时报告的顺序读取张量，保留输出顺序并将输入维度扩展为 Int64。</summary>
+        private static (Dictionary<string, long[]> Inputs, Dictionary<string, int[]> Outputs,
+            Dictionary<string, string> Metadata, ModelDataType DataType) ReadSession(InferenceSession session)
         {
             try
             {
-                var metadataProperty = onnxData.GetType().GetProperty(propertyName)
-                    ?? throw new YoloDotNetModelException($"{propertyName} property not found on ONNX model.");
-
-                var metadata = metadataProperty.GetValue(onnxData)
-                    ?? throw new YoloDotNetModelException($"{propertyName} value is null.");
-
-                var shapes = new Dictionary<string, T[]>();
-
-                if (metadata is not System.Collections.IEnumerable metadataItems)
-                    throw new YoloDotNetModelException($"{propertyName} is not enumerable.");
-
-                foreach (var item in metadataItems)
+                var inputs = session.InputMetadata;
+                ValidateInputCount(inputs.Count);
+                var input = inputs.Single();
+                var elementType = input.Value.ElementDataType;
+                var dataType = elementType switch
                 {
-                    if (item is null)
-                        continue;
+                    TensorElementType.Float => ModelDataType.Float,
+                    TensorElementType.Float16 => ModelDataType.Float16,
+                    _ => throw new YoloDotNetModelException($"Unsupported model input element type '{elementType}'.")
+                };
 
-                    var tensorName = GetRequiredPropertyValue(item, "Key")?.ToString()
-                        ?? throw new YoloDotNetModelException("Tensor name is null.");
-                    var valueData = GetRequiredPropertyValue(item, "Value")
-                        ?? throw new YoloDotNetModelException("Tensor metadata is null.");
-                    var dimensions = GetRequiredPropertyValue(valueData, "Dimensions")
-                        ?? throw new YoloDotNetModelException("Tensor dimensions are null.");
-
-                    if (dimensions is not System.Collections.IEnumerable dimensionItems)
-                        throw new YoloDotNetModelException("Tensor dimensions are not enumerable.");
-
-                    var dimensionsList = new List<T>();
-
-                    foreach (var dimension in dimensionItems)
-                    {
-                        var dim = (T)Convert.ChangeType(dimension, typeof(T));
-
-                        dimensionsList.Add(dim);
-                    }
-
-                    shapes.Add(tensorName, [.. dimensionsList]);
-                }
-
-                return shapes;
+                return (
+                    new() { [input.Key] = Array.ConvertAll(input.Value.Dimensions, static dimension => (long)dimension) },
+                    session.OutputMetadata.ToDictionary(static item => item.Key, static item => item.Value.Dimensions.ToArray()),
+                    new(session.ModelMetadata.CustomMetadataMap, StringComparer.Ordinal),
+                    dataType);
             }
-            catch (YoloDotNetModelException)
+            catch (Exception ex) when (ex is not YoloDotNetModelException)
             {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new YoloDotNetModelException($"Failed to retrieve {propertyName} from ONNX model.", ex);
+                throw new YoloDotNetModelException("Failed to read ONNX session metadata.", ex);
             }
         }
 
-        /// <summary>
-        /// Retrieves the custom metadata key-value pairs from the specified ONNX model data object.
-        /// </summary>
-        private static Dictionary<string, string> GetMetadata(object onnxData)
+        /// <summary>允许外部提供已读取的模型元数据，重新计算派生字段，避免信任过期的标签和输入元素总数。</summary>
+        private static (Dictionary<string, long[]> Inputs, Dictionary<string, int[]> Outputs,
+            Dictionary<string, string> Metadata, ModelDataType DataType) CopyMetadata(OnnxModel model)
         {
-            try
-            {
-                var modelMetadataProperty = onnxData.GetType().GetProperty("ModelMetadata")
-                    ?? throw new InvalidOperationException("ModelMetadata property not found.");
+            if (model.InputShapes is null || model.OutputShapes is null || model.CustomMetaData is null ||
+                model.InputShapes.Values.Any(static shape => shape is null) ||
+                model.OutputShapes.Values.Any(static shape => shape is null))
+                throw new YoloDotNetModelException("The ONNX metadata snapshot is incomplete.");
+            ValidateInputCount(model.InputShapes.Count);
+            if (model.ModelDataType is not (ModelDataType.Float or ModelDataType.Float16))
+                throw new YoloDotNetModelException($"Unsupported model input element type '{model.ModelDataType}'.");
 
-                var modelMetadata = modelMetadataProperty.GetValue(onnxData)
-                    ?? throw new InvalidOperationException("ModelMetadata value is null.");
-
-                var customMetadataMapProperty = modelMetadata.GetType().GetProperty("CustomMetadataMap")
-                    ?? throw new InvalidOperationException("CustomMetadataMap property not found.");
-
-                var customMetadataMap = customMetadataMapProperty.GetValue(modelMetadata)
-                    ?? throw new InvalidOperationException("CustomMetadataMap value is null.");
-
-                var metadataCollection = new Dictionary<string, string>();
-
-                if (customMetadataMap is not System.Collections.IEnumerable metadataItems)
-                    return [];
-
-                foreach (var item in metadataItems)
-                {
-                    if (item is null)
-                        continue;
-
-                    var key = GetRequiredPropertyValue(item, "Key")?.ToString();
-                    var value = GetRequiredPropertyValue(item, "Value")?.ToString();
-                    if (key is not null && value is not null)
-                        metadataCollection.Add(key, value);
-                }
-
-                return metadataCollection;
-            }
-            catch (YoloDotNetModelException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new YoloDotNetModelException("Failed to read ONNX custom metadata.", ex);
-            }
-        }
-
-        /// <summary>
-        /// Determines the data type used by the ONNX model's input tensor.
-        /// </summary>
-        private static ModelDataType GetModelDataType(object onnxData)
-        {
-            try
-            {
-                var inputMetadataProperty = onnxData.GetType().GetProperty("InputMetadata")
-                    ?? throw new YoloDotNetModelException("InputMetadata could not be retrieved from ONNX model.");
-
-                var inputMetadata = inputMetadataProperty.GetValue(onnxData)
-                    ?? throw new YoloDotNetModelException("InputMetadata value is null.");
-
-                // Get the first input's element data type
-                if (inputMetadata is not System.Collections.IEnumerable inputItems)
-                    throw new YoloDotNetModelException("InputMetadata is not enumerable.");
-
-                foreach (var item in inputItems)
-                {
-                    if (item is null)
-                        continue;
-
-                    var valueData = GetRequiredPropertyValue(item, "Value")
-                        ?? throw new YoloDotNetModelException("Input metadata value is null.");
-                    var elementDataType = GetRequiredPropertyValue(valueData, "ElementDataType")?.ToString();
-
-                    // Check if the element data type is Float16
-                    return elementDataType switch
-                    {
-                        "Float" => ModelDataType.Float,
-                        "Float16" => ModelDataType.Float16,
-                        _ => throw new YoloDotNetModelException($"Unsupported model input element type '{elementDataType}'.")
-                    };
-                }
-
-                throw new YoloDotNetModelException("The ONNX model does not define an input tensor.");
-            }
-            catch (YoloDotNetModelException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new YoloDotNetModelException("Failed to retrieve model data type from ONNX model.", ex);
-            }
+            return (
+                model.InputShapes.ToDictionary(static item => item.Key, static item => item.Value.ToArray()),
+                model.OutputShapes.ToDictionary(static item => item.Key, static item => item.Value.ToArray()),
+                new(model.CustomMetaData, StringComparer.Ordinal),
+                model.ModelDataType);
         }
 
         /// <summary>
@@ -225,11 +129,6 @@ namespace Snet.Yolo.Server.yolo.Extensions
 
             return labels;
         }
-
-        /// <summary>Reads a named public property from a reflected ONNX Runtime metadata object.</summary>
-        private static object? GetRequiredPropertyValue(object source, string propertyName)
-            => source.GetType().GetProperty(propertyName)?.GetValue(source)
-                ?? throw new YoloDotNetModelException($"{propertyName} property is missing or null.");
 
         /// <summary>Gets a required metadata value or throws a model-specific validation error.</summary>
         private static string GetRequiredMetadata(IReadOnlyDictionary<string, string> metadata, string key)

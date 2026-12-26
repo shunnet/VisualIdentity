@@ -212,7 +212,7 @@ public sealed class ImageThumbnailTests
             Assert.True(store.IsComplete(first));
             Assert.False(store.IsComplete(second));
 
-            store.WarmUpMany([first, second, Path.Combine(root, "missing.png")]);
+            store.WarmUpMany([first, second, Path.Combine(root, "missing.png")], cancellationToken: TestContext.Current.CancellationToken);
             for (var i = 0; i < 100 && !store.IsComplete(second); i++) { await Task.Delay(100, TestContext.Current.CancellationToken); }
 
             Assert.True(File.Exists(ImagePreviewStore.PathFor(second)));

@@ -31,7 +31,7 @@ public sealed class AnomalibModelRegistry
     private const string MarkerName = "registered.json";
 
     /// <summary>JSON 文件读写选项。</summary>
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly ServerJsonContext JsonContext = new(new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     /// <summary>检查门禁、文件位置和模型摘要后原子写入注册标记。</summary>
     public async Task RegisterAsync(AnomalibTrainingArtifact artifact, CancellationToken cancellationToken)
@@ -90,7 +90,7 @@ public sealed class AnomalibModelRegistry
         var temporaryPath = markerPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(marker, JsonOptions), cancellationToken);
+            await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(marker, JsonContext.RegistrationMarker), cancellationToken);
             File.Move(temporaryPath, markerPath, overwrite);
         }
         finally { if (File.Exists(temporaryPath)) { File.Delete(temporaryPath); } }
@@ -115,7 +115,7 @@ public sealed class AnomalibModelRegistry
                 if (!File.Exists(markerPath) || !File.Exists(onnxPath) || !File.Exists(manifestPath)) { continue; }
                 try
                 {
-                    var marker = JsonSerializer.Deserialize<RegistrationMarker>(await File.ReadAllTextAsync(markerPath, cancellationToken), JsonOptions);
+                    var marker = JsonSerializer.Deserialize(await File.ReadAllTextAsync(markerPath, cancellationToken), JsonContext.RegistrationMarker);
                     if (marker is null || !string.Equals(marker.Owner, owner, StringComparison.Ordinal)
                         || !string.Equals(marker.ProjectId, projectId, StringComparison.Ordinal)
                         || !Enum.IsDefined(marker.Model)) { continue; }
@@ -214,7 +214,7 @@ public sealed class AnomalibModelRegistry
             await File.WriteAllTextAsync(manifestPath, AnomalibManifestSerializer.Serialize(manifest), cancellationToken);
             var registeredAtUtc = DateTime.UtcNow;
             var marker = new RegistrationMarker(owner, projectId, modelKind, registeredAtUtc, string.Empty, name, description);
-            await File.WriteAllTextAsync(temporaryMarkerPath, JsonSerializer.Serialize(marker, JsonOptions), cancellationToken);
+            await File.WriteAllTextAsync(temporaryMarkerPath, JsonSerializer.Serialize(marker, JsonContext.RegistrationMarker), cancellationToken);
             File.Move(temporaryMarkerPath, markerPath);
             completed = true;
             return new RegisteredAnomalibModel
@@ -333,13 +333,13 @@ public sealed class AnomalibModelRegistry
         var model = await FindAsync(owner, projectId, runId, cancellationToken);
         if (model is null) { return false; }
         var markerPath = Path.Combine(Path.GetDirectoryName(model.OnnxPath)!, MarkerName);
-        var marker = JsonSerializer.Deserialize<RegistrationMarker>(await File.ReadAllTextAsync(markerPath, cancellationToken), JsonOptions)
+        var marker = JsonSerializer.Deserialize(await File.ReadAllTextAsync(markerPath, cancellationToken), JsonContext.RegistrationMarker)
             ?? throw new InvalidDataException("Anomalib model registration is invalid.");
         var temporaryPath = markerPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             await File.WriteAllTextAsync(temporaryPath,
-                JsonSerializer.Serialize(marker with { Name = name, Description = description }, JsonOptions), cancellationToken);
+                JsonSerializer.Serialize(marker with { Name = name, Description = description }, JsonContext.RegistrationMarker), cancellationToken);
             File.Move(temporaryPath, markerPath, overwrite: true);
             return true;
         }
@@ -523,6 +523,6 @@ public sealed class AnomalibModelRegistry
     private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>磁盘上仅保存可核验的注册元数据，不保存客户端传入的路径。</summary>
-    private sealed record RegistrationMarker(string Owner, string ProjectId, AnomalibModelKind Model, DateTime RegisteredAtUtc, string DatasetSha256,
+    internal sealed record RegistrationMarker(string Owner, string ProjectId, AnomalibModelKind Model, DateTime RegisteredAtUtc, string DatasetSha256,
         string? Name = null, string? Description = null);
 }

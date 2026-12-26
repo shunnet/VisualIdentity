@@ -385,7 +385,7 @@ public sealed class TrainingCrossPlatformTests
             var executable = OperatingSystem.IsWindows() ? "cmd.exe" : "/usr/bin/env";
             IReadOnlyList<string> arguments = OperatingSystem.IsWindows() ? new[] { "/c", "set" } : Array.Empty<string>();
 
-            var (code, stdout, stderr) = await TrainingShell.RunAsync(executable, arguments, null, PipProxyPolicy.BuildEnvironmentOverrides(2));
+            var (code, stdout, stderr) = await TrainingShell.RunAsync(executable, arguments, null, PipProxyPolicy.BuildEnvironmentOverrides(2), TestContext.Current.CancellationToken);
 
             Assert.Equal(0, code);
             var output = stdout + "\n" + stderr;

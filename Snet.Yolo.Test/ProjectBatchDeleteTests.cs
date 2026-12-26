@@ -33,11 +33,21 @@ public sealed class ProjectBatchDeleteTests
     private sealed class TestJs : IJSRuntime
     {
         public string? ReplacedUrl { get; private set; }
+        // 模拟浏览器返回失败任务，调用方必须在等待时处理脚本错误。
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
-            => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+        {
+            try { return InvokeAsync<TValue>(identifier, TestContext.Current.CancellationToken, args); }
+            catch (JSException error) { return ValueTask.FromException<TValue>(error); }
+        }
+
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
         {
-            if (identifier == "snetReplaceUrl") { ReplacedUrl = (string?)args?[0]; }
+            if (cancellationToken.IsCancellationRequested) { return ValueTask.FromCanceled<TValue>(cancellationToken); }
+            if (identifier == "snetReplaceUrl")
+            {
+                if (args is not [string url]) { throw new JSException("Expected a single replacement URL."); }
+                ReplacedUrl = url;
+            }
             return ValueTask.FromResult(default(TValue)!);
         }
     }

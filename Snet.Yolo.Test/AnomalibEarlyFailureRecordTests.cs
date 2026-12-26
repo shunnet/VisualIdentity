@@ -48,7 +48,7 @@ public sealed class AnomalibEarlyFailureRecordTests : IDisposable
         var result = await service.TrainAsync(DuplicateImagesRequest(), null, CancellationToken.None);
 
         Assert.False(result.Succeeded);
-        var record = Assert.Single(await store.ListAsync(ProjectKind.Anomalib, "snet", "p1"));
+        var record = Assert.Single(await store.ListAsync(ProjectKind.Anomalib, "snet", "p1", TestContext.Current.CancellationToken));
         Assert.Equal(TrainingRunStatus.Failed, record.Status);
         Assert.False(record.HasModel);
         Assert.Null(record.Anomalib);
@@ -66,7 +66,7 @@ public sealed class AnomalibEarlyFailureRecordTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.TrainAsync(DuplicateImagesRequest(), null, cancellation.Token));
 
-        var record = Assert.Single(await store.ListAsync(ProjectKind.Anomalib, "snet", "p1"));
+        var record = Assert.Single(await store.ListAsync(ProjectKind.Anomalib, "snet", "p1", TestContext.Current.CancellationToken));
         Assert.Equal(TrainingRunStatus.Cancelled, record.Status);
     }
 }

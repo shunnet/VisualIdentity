@@ -31,7 +31,12 @@
             {
                 try { await _module.InvokeVoidAsync("queueUpload", id, input); }
                 catch (JSException error) { throw new InvalidOperationException("无法建立可续传上传，请刷新后重试。", error); }
-            }), id => InvokeAsync(async () => await _module.InvokeVoidAsync("cancelUpload", id)));
+            }), id => InvokeAsync(async () =>
+            {
+                // 服务端已先发起取消，页面断开后没有可中断的本地来源。其他错误由 UploadCenter 记录。
+                try { await _module.InvokeVoidAsync("cancelUpload", id); }
+                catch (JSDisconnectedException) { }
+            }));
         }
         catch (JSDisconnectedException) { }
     }

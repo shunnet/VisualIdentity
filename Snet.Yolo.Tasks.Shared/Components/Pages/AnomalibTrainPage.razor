@@ -507,7 +507,6 @@
         // 设置页选了 NVIDIA GPU 时默认使用该 GPU，否则默认自动；先用已有的 GPU 列表避免弹窗闪烁，再按刷新结果校正。
         ApplyDefaultDevice();
         _configOpen = true;
-        StateHasChanged();
         _resources = await Metrics.RefreshGpuAsync();
         ApplyDefaultDevice();
     }
@@ -577,7 +576,6 @@
         _starting = true;
         _error = string.Empty;
         _errorKey = string.Empty;
-        StateHasChanged();
         await Task.Yield();
         try
         {

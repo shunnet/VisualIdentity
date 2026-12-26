@@ -1,4 +1,5 @@
-﻿using Snet.Yolo.Tasks.Components.Layout;
+﻿using Microsoft.AspNetCore.Components;
+using Snet.Yolo.Tasks.Components.Layout;
 using Snet.Yolo.Tasks.Components.Pages;
 using Snet.Yolo.Tasks.Core.Workspace;
 using System.Reflection;
@@ -24,21 +25,29 @@ public sealed class TaskNavigationTests
             LabelConfigXml = $"<View><Image name='image' value='$image'/><{control} name='label' toName='image'><Label value='first'/><Label value='defect'/></{control}></View>",
             Tasks = [new() { Id = 1, Data = new JsonObject { ["image"] = "a.png" } }, new() { Id = 2, Data = new JsonObject { ["image"] = "b.png" } }],
         };
-        var editor = new Editor { ProjectId = project.Id, Language = new() };
+        var editor = new Editor { Language = new() };
         const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
         var type = typeof(Editor);
         type.GetField("_project", members)!.SetValue(editor, project);
         type.GetField("_activeTool", members)!.SetValue(editor, tool);
-        Task Load() => (Task)type.GetMethod("OnParametersSetAsync", members)!.Invoke(editor, null)!;
+        // 每次切图都按路由参数绑定的实际顺序更新组件，再执行加载生命周期。
+        Task Load(int index)
+        {
+            ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(Editor.ProjectId)] = project.Id,
+                [nameof(Editor.TaskIndex)] = index,
+            }).SetParameterProperties(editor);
+            return (Task)type.GetMethod("OnParametersSetAsync", members)!.Invoke(editor, null)!;
+        }
         try
         {
-            await Load();
+            await Load(0);
             // 选择第二个标签，随后走路由切图实际使用的重置与加载流程。
             type.GetField("_activeLabelIndex", members)!.SetValue(editor, 1);
             foreach (var index in new[] { 1, 0 })
             {
-                editor.TaskIndex = index;
-                await Load();
+                await Load(index);
                 Assert.Same(project.Tasks[index], editor.Session!.Task);
                 Assert.Equal("defect", type.GetMethod("ActiveLabelValue", members)!.Invoke(editor, null));
             }

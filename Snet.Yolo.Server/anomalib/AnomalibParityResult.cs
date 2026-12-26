@@ -6,6 +6,13 @@ using System.Text.Json.Serialization;
 /// <summary>本次训练模型与 ONNX 一致性门禁结果。</summary>
 public sealed class AnomalibParityResult
 {
+    /// <summary>严格校验一致性报告的字段名，避免误读其他版本的结果。</summary>
+    private static readonly ServerJsonContext JsonContext = new(new JsonSerializerOptions
+    {
+        PropertyNameCaseInsensitive = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    });
+
     /// <summary>Python 报告的状态：passed 或 failed。</summary>
     [JsonPropertyName("status")]
     public string Status { get; init; } = "failed";
@@ -122,11 +129,7 @@ public sealed class AnomalibParityResult
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
         try
         {
-            return JsonSerializer.Deserialize<AnomalibParityResult>(json, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = false,
-                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-            }) ?? throw new InvalidDataException("一致性结果为空。");
+            return JsonSerializer.Deserialize(json, JsonContext.AnomalibParityResult) ?? throw new InvalidDataException("一致性结果为空。");
         }
         catch (JsonException error)
         {

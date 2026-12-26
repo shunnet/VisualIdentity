@@ -9,7 +9,7 @@ namespace Snet.Yolo.Server.anomalib;
 /// </summary>
 public static partial class AnomalibManifestSerializer
 {
-    private static readonly JsonSerializerOptions SerializerOptions = CreateSerializerOptions();
+    private static readonly ServerJsonContext JsonContext = new(CreateSerializerOptions());
 
     /// <summary>
     /// 严格反序列化并校验 Anomalib 模型清单。
@@ -26,7 +26,7 @@ public static partial class AnomalibManifestSerializer
 
         try
         {
-            var manifest = JsonSerializer.Deserialize<AnomalibModelManifest>(json, SerializerOptions)
+            var manifest = JsonSerializer.Deserialize(json, JsonContext.AnomalibModelManifest)
                 ?? throw new AnomalibManifestException("Anomalib 模型清单不能为 null。");
             Validate(manifest);
             return manifest;
@@ -50,7 +50,7 @@ public static partial class AnomalibManifestSerializer
     {
         ArgumentNullException.ThrowIfNull(manifest);
         Validate(manifest);
-        return JsonSerializer.Serialize(manifest, SerializerOptions);
+        return JsonSerializer.Serialize(manifest, JsonContext.AnomalibModelManifest);
     }
 
     /// <summary>
@@ -196,7 +196,19 @@ public static partial class AnomalibManifestSerializer
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             WriteIndented = true
         };
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+
+        // 清单只接受 camelCase 枚举名称，逐项登记闭合泛型，避免运行时动态构造转换器。
+        void AddEnum<T>() where T : struct, Enum
+            => options.Converters.Add(new JsonStringEnumConverter<T>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+
+        AddEnum<AnomalibAlgorithm>();
+        AddEnum<OnnxTensorElementType>();
+        AddEnum<AnomalibTensorLayout>();
+        AddEnum<AnomalibColorSpace>();
+        AddEnum<AnomalibResizeMode>();
+        AddEnum<AnomalibInterpolation>();
+        AddEnum<AnomalibValueRange>();
+        AddEnum<AnomalibThresholdSource>();
         return options;
     }
 

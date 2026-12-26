@@ -186,6 +186,7 @@ public sealed class ValidationPreviewTests
     [Fact]
     public async Task Store_GeneratesOnceAndReusesCache()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = NewDirectory();
         try
         {
@@ -195,7 +196,7 @@ public sealed class ValidationPreviewTests
             var lifetime = new ValidationFileLifetime();
             var store = new ImagePreviewStore(options, lifetime, Microsoft.Extensions.Logging.Abstractions.NullLogger<ImagePreviewStore>.Instance);
 
-            var first = await store.GetOrCreateAsync(source);
+            var first = await store.GetOrCreateAsync(source, testToken);
             Assert.NotNull(first);
             Assert.True(File.Exists(first));
             Assert.EndsWith(".preview.jpg", first, StringComparison.OrdinalIgnoreCase);
@@ -204,7 +205,7 @@ public sealed class ValidationPreviewTests
             Assert.True(previewBytes <= options.TargetBytes, $"{previewBytes} 应 ≤ {options.TargetBytes}");
 
             var stamp = File.GetLastWriteTimeUtc(first!);
-            var second = await store.GetOrCreateAsync(source);
+            var second = await store.GetOrCreateAsync(source, testToken);
             Assert.Equal(first, second);
             Assert.Equal(stamp, File.GetLastWriteTimeUtc(second!));               // 命中缓存，没有重新生成
 
@@ -219,6 +220,7 @@ public sealed class ValidationPreviewTests
     [Fact]
     public async Task Store_DisabledOrMissingFile_ReturnsNull()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = NewDirectory();
         try
         {
@@ -228,10 +230,10 @@ public sealed class ValidationPreviewTests
             using var lifetime = new ValidationFileLifetime();
 
             var disabled = new ImagePreviewStore(new ImagePreviewOptions { Enabled = false }, lifetime, logger);
-            Assert.Null(await disabled.GetOrCreateAsync(source));
+            Assert.Null(await disabled.GetOrCreateAsync(source, testToken));
 
             var enabled = new ImagePreviewStore(new ImagePreviewOptions(), lifetime, logger);
-            Assert.Null(await enabled.GetOrCreateAsync(Path.Combine(root, "missing.bmp")));
+            Assert.Null(await enabled.GetOrCreateAsync(Path.Combine(root, "missing.bmp"), testToken));
         }
         finally { TestFileCleanup.DeleteDirectory(root); }
     }
@@ -292,6 +294,7 @@ public sealed class ValidationPreviewTests
     [Fact]
     public async Task WarmUpMany_GeneratesMissingPreviewsAndSkipsTheRest()
     {
+        var testToken = TestContext.Current.CancellationToken;
         var root = NewDirectory();
         try
         {
@@ -306,11 +309,11 @@ public sealed class ValidationPreviewTests
             WriteNoiseImage(second, 700, 500, SKEncodedImageFormat.Bmp);
 
             // 先手工生成一张，验证"已缓存的会被跳过"
-            var cached = await store.GetOrCreateAsync(first);
+            var cached = await store.GetOrCreateAsync(first, testToken);
             var stamp = File.GetLastWriteTimeUtc(cached!);
 
-            store.WarmUpMany(new[] { first, second, Path.Combine(root, "missing.bmp") });
-            for (var i = 0; i < 60 && !File.Exists(ImagePreviewStore.PathFor(second)); i++) { await Task.Delay(100); }
+            store.WarmUpMany(new[] { first, second, Path.Combine(root, "missing.bmp") }, cancellationToken: testToken);
+            for (var i = 0; i < 60 && !File.Exists(ImagePreviewStore.PathFor(second)); i++) { await Task.Delay(100, testToken); }
 
             Assert.True(File.Exists(ImagePreviewStore.PathFor(second)), "缺失的预览应被后台补齐");
             Assert.Equal(stamp, File.GetLastWriteTimeUtc(cached!));                       // 已缓存的不重新生成
