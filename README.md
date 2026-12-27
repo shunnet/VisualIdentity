@@ -19,6 +19,12 @@
 </p>
 
 <p align="center">
+  <a href="https://www.bilibili.com/video/BV1XD2jzKE8G/"><b>🎬 B 站项目介绍 · 只有合格品照片，怎么找出异常螺丝？</b></a><br/>
+  用螺丝质检示例，读懂 YOLO 检测框和 Anomalib 异常热力图。<br/>
+  <sub>普通话讲解 · 简体中文字幕</sub>
+</p>
+
+<p align="center">
   <a href="https://snet.cn"><b>🌐 官方网站</b></a> ·
   <a href="https://github.com/shunnet/VisualIdentity"><b>📦 GitHub</b></a> ·
   <a href="https://snet.cn/EaiUj"><b>🎬 演示视频</b></a>

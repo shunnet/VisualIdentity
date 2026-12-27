@@ -19,6 +19,12 @@
 </p>
 
 <p align="center">
+  <a href="https://www.bilibili.com/video/BV1XD2jzKE8G/"><b>🎬 Bilibili walkthrough · Can you spot a defect using only photos of good parts?</b></a><br/>
+  Inspect screws using YOLO bounding boxes and Anomalib heatmaps.<br/>
+  <sub>Mandarin narration · Simplified Chinese subtitles</sub>
+</p>
+
+<p align="center">
   <a href="https://snet.cn"><b>🌐 Website</b></a> ·
   <a href="https://github.com/shunnet/VisualIdentity"><b>📦 GitHub</b></a> ·
   <a href="https://snet.cn/EaiUj"><b>🎬 Demo</b></a>
